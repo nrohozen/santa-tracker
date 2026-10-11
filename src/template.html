@@ -83,6 +83,7 @@
     <div class="views" role="group" aria-label="Point of view">
       <button id="view-map" class="chip is-on" aria-pressed="true" title="The whole world, from the North Pole's operations room">🗺 Mission control</button>
       <button id="view-pov" class="chip" aria-pressed="false" title="Santa's seat: the team ahead, the dash console, the city coming up">🛷 From the sleigh</button>
+      <button id="view-cam" class="chip" aria-pressed="false" title="The sleigh-cam: filmed footage from Santa's seat, in real time">📹 Sleigh-cam</button>
       <button id="fullscreen" class="chip chip-aux" type="button" aria-pressed="false" title="Fill the screen with the view">⛶ Full screen</button>
       <button id="bells" class="chip chip-aux" type="button" aria-pressed="false" title="Sleigh bells and wind, made on the spot">🔔 Bells: off</button>
     </div>
@@ -114,6 +115,13 @@
       <text id="pov-caption" class="pov-caption" x="16" y="490"></text>
     </svg>
     </div>
+    <div id="camwrap" class="camwrap" hidden>
+      <video id="cam-a" class="camvid" muted playsinline preload="auto" aria-label="Sleigh-cam footage from Santa's seat"></video>
+      <video id="cam-b" class="camvid" muted playsinline preload="auto" aria-hidden="true"></video>
+      <p class="cam-top"><span class="cam-rec" id="cam-rec">● LIVE</span> <span id="cam-clock" class="mono"></span></p>
+      <p class="cam-caption" id="cam-caption"></p>
+      <p class="cam-note" id="cam-note" hidden></p>
+    </div>
     <svg id="map" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label="World map showing Santa's position, his route, and the night side of Earth">
       <defs>
         <clipPath id="clip"><rect x="0" y="0" width="1000" height="500"/></clipPath>
@@ -143,6 +151,7 @@
       <button id="play" class="btn primary" aria-pressed="false">▶ Play</button>
       <label class="speed">Speed
         <select id="speed">
+          <option value="1">Real time</option>
           <option value="60">1 min / s</option>
           <option value="600" selected>10 min / s</option>
           <option value="1800">30 min / s</option>

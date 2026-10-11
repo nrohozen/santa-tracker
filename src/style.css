@@ -370,6 +370,22 @@ header.top, main, footer.foot, .lights { position: relative; z-index: 1; }
 #povwrap:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 #povwrap:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 
+/* sleigh-cam: two stacked videos crossfade between shots; text sits in fixed boxes so nothing reflows */
+.camwrap { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #02040a; }
+#camwrap[hidden] { display: none; }
+.camvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s linear; }
+.camvid.is-on { opacity: 1; }
+.cam-top, .cam-caption, .cam-note { position: absolute; margin: 0; color: #f3f0e6; text-shadow: 0 1px 3px #000, 0 0 8px #000; pointer-events: none; }
+.cam-top { top: 10px; left: 12px; right: 12px; font-size: .95rem; white-space: nowrap; overflow: hidden; }
+.cam-rec { color: #ff5a4f; font-weight: 700; letter-spacing: .04em; }
+.cam-rec.is-off { color: #b9b5aa; }
+.cam-caption { bottom: 10px; left: 12px; right: 12px; height: 1.4em; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-note { inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 12%; font-size: 1.15rem; background: rgba(2, 4, 10, .45); }
+.cam-note[hidden] { display: none; }
+.mapcard:has(#camwrap:not([hidden])) .legend { visibility: hidden; }   /* the map key means nothing here; keep its height */
+#camwrap:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; }
+#camwrap:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; }
+
 @media (pointer: coarse) {
   .chip, .btn, .mode { min-height: 40px; }
   .speed select { min-height: 40px; }

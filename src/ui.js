@@ -332,7 +332,7 @@
 
     // map or Santa's view
     lastT = t;
-    if (view === 'pov') renderPov(s, t, tel); else renderMap(s, t);
+    if (view === 'pov') renderPov(s, t, tel); else if (view === 'cam') renderCam(s, t); else renderMap(s, t);
 
     // tiles
     $('t-presents').textContent = big(s.presents);
@@ -510,13 +510,72 @@
     $('pov-coords').textContent = coords;
   }
 
+  // ---------- sleigh-cam: rendered footage from Santa's seat, scheduled by feedAt() ----------
+  const isLand = (lon, lat) => { let n = 0; for (const poly of landPolys) for (const ring of poly) if (pipLonLat(lon, lat, ring)) n++; return n % 2 === 1; };
+  const Cam = (() => {
+    const vids = [$('cam-a'), $('cam-b')];
+    if (!vids[0]) return null;
+    let front = 0, active = vids[0], key = '', lastSwitch = 0;   // active = the video holding the scheduled clip
+    const missing = new Set();
+    const note = txt => { $('cam-note').textContent = txt || ''; $('cam-note').toggleAttribute('hidden', !txt); };
+    for (const v of vids) v.addEventListener('error', () => { if (v.dataset.clip) missing.add(v.dataset.clip); if (lastT != null && view === 'cam') render(lastT); });
+    const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
+    function sync(f, moving) {
+      if (missing.has(f.clip)) { note('The sleigh-cam is warming up. Footage coming soon.'); return; }
+      const k = `${f.clip}:${f.shot}`;
+      const now = performance.now();
+      const realtime = mode === 'live' || speed === 1;
+      if (k !== key && (!moving || realtime || now - lastSwitch > 3000)) {   // fast rehearsal: hold each shot a moment
+        const back = vids[1 - front];
+        if (back.dataset.clip !== f.clip) { back.dataset.clip = f.clip; back.src = `feed/${f.clip}.mp4`; }
+        back.loop = f.loop;
+        seek(back, f.offset);
+        const old = vids[front];
+        const reveal = () => { back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
+        if (back.readyState >= 2) reveal(); else back.addEventListener('loadeddata', reveal, { once: true });
+        front = 1 - front; active = back; key = k; lastSwitch = now;
+      }
+      const v = active;
+      if (f.still || !moving) { v.pause(); if (Math.abs(v.currentTime - f.offset) > 0.08) seek(v, f.offset); return; }
+      if (v.paused) v.play().catch(() => { /* autoplay blocked: the still frame stays */ });
+      const dur = f.loop ? 8 : (v.duration || 15);
+      let drift = v.currentTime - f.offset; if (f.loop) drift = ((drift + dur / 2) % dur + dur) % dur - dur / 2;
+      if (realtime && Math.abs(drift) > 0.6) seek(v, f.offset);
+    }
+    return { sync, note, stop() { for (const v of vids) v.pause(); key = ''; } };
+  })();
+
+  function renderCam(s, t) {
+    if (!Cam) return;
+    const f = feedAt(route, t, isLand);
+    const live = mode === 'live';
+    $('cam-rec').textContent = live ? '● LIVE' : year < currentYear ? '● ARCHIVE' : '● REHEARSAL';
+    $('cam-rec').classList.toggle('is-off', f.still);
+    $('cam-clock').textContent = `${fmtClockUtc(t)} UTC`;
+    let cap;
+    if (f.cat === 'pre') cap = 'Parked at the Workshop';
+    else if (f.cat === 'launch') cap = 'Wheels up from the North Pole';
+    else if (f.cat === 'landing' || f.cat === 'home') cap = 'Home to the Workshop';
+    // name the town from the clip's own stop: the feed may linger a few seconds past the tracker's departure
+    else if (f.cat === 'deliver') cap = f.stop ? `${f.low ? 'Low over the rooftops toward' : 'On the rooftops of'} ${f.stop.name}, ${f.stop.country}` : 'On the rooftops';
+    else if (f.cat === 'dive') cap = `Diving into ${f.stop.name}, ${f.stop.country}`;
+    else if (f.cat === 'climb') cap = `Climbing out of ${f.stop.name}`;
+    else cap = `${f.cat === 'cruise-ocean' ? 'Over the ocean' : f.cat === 'cruise-polar' ? 'Over the far north' : 'Over the land'} · ${s.next.pole ? 'heading home' : `${s.next.name} in ${fmtDuration(s.etaMs)}`}`;
+    $('cam-caption').textContent = cap;
+    if (f.cat === 'pre') Cam.note(s.phase === 'pre' && route.launch - t > 0 ? `The sleigh-cam goes live at wheels-up, ${utcStamp(route.waypoints[0].depart)}.` : 'Loading the sleigh…');
+    else if (f.cat === 'home') Cam.note(`Santa is home. The sleigh-cam is off until next Christmas Eve.`);
+    else Cam.note('');
+    Cam.sync(f, live || playing);
+  }
+
   function setView(v) {
     view = v;
     $('map').toggleAttribute('hidden', v !== 'map'); $('povwrap').toggleAttribute('hidden', v !== 'pov'); // SVG elements have no .hidden property
-    $('view-map').classList.toggle('is-on', v === 'map'); $('view-map').setAttribute('aria-pressed', String(v === 'map'));
-    $('view-pov').classList.toggle('is-on', v === 'pov'); $('view-pov').setAttribute('aria-pressed', String(v === 'pov'));
+    $('camwrap').toggleAttribute('hidden', v !== 'cam');
+    for (const id of ['map', 'pov', 'cam']) { $(`view-${id}`).classList.toggle('is-on', v === id); $(`view-${id}`).setAttribute('aria-pressed', String(v === id)); }
     try { localStorage.setItem('santa_view', v); } catch { /* private window etc. */ }
     if (GL) { if (v === 'pov') GL.start(); else GL.stop(); }
+    if (Cam && v !== 'cam') Cam.stop();
     if (lastT != null) render(lastT);
   }
 
@@ -541,12 +600,13 @@
   // ---------- wiring ----------
   // fullscreen for the view box (the renderer follows the element's size)
   (() => {
-    const btn = $('fullscreen'), wrap = $('povwrap'); if (!btn) return;
+    const btn = $('fullscreen'); if (!btn) return;
     const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
     const paint = () => { const on = isFs(); btn.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; btn.setAttribute('aria-pressed', String(on)); };
     btn.onclick = () => {
       if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
-      if (view !== 'pov') setView('pov');
+      if (view === 'map') setView('pov');
+      const wrap = view === 'cam' ? $('camwrap') : $('povwrap');
       const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen; if (req) req.call(wrap);
     };
     document.addEventListener('fullscreenchange', paint); document.addEventListener('webkitfullscreenchange', paint); paint();
@@ -561,6 +621,7 @@
   })();
   $('view-map').onclick = () => setView('map');
   $('view-pov').onclick = () => setView('pov');
+  $('view-cam').onclick = () => setView('cam');
   $('mode-live').onclick = () => setMode('live');
   $('mode-preview').onclick = () => setMode('preview');
   $('hint-preview').onclick = () => setMode('preview');
@@ -606,10 +667,15 @@
   const yParam = params.get('y') ? parseInt(params.get('y'), 10) : NaN;
   let savedView = null; try { savedView = localStorage.getItem('santa_view'); } catch { /* ignore */ }
   const wantView = params.get('view') || savedView;
+  if (wantView === 'cam') setView('cam');
   if (wantView === 'pov') { view = 'pov'; $('map').toggleAttribute('hidden', true); $('povwrap').toggleAttribute('hidden', false); $('view-map').classList.remove('is-on'); $('view-pov').classList.add('is-on'); $('view-pov').setAttribute('aria-pressed', 'true'); $('view-map').setAttribute('aria-pressed', 'false'); }
   if (!Number.isNaN(tParam)) { applyYear(new Date(tParam).getUTCFullYear()); setMode('preview', tParam); }
   else if (!Number.isNaN(yParam) && yParam !== currentYear) { setYear(yParam); }
   else { applyYear(currentYear); setMode(params.get('mode') === 'preview' ? 'preview' : 'live'); }
   if (GL && view === 'pov') GL.start();
+  // ?speed=1&play=1: a link that starts the rehearsal playing (e.g. the sleigh-cam in real time)
+  const pSpeed = +params.get('speed');
+  if (pSpeed > 0) { speed = pSpeed; const sel = $('speed'); if ([...sel.options].some(o => +o.value === pSpeed)) sel.value = String(pSpeed); }
+  if (params.get('play') === '1' && mode === 'preview') setPlaying(true);
   requestAnimationFrame(frame);
 })();

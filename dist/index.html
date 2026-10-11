@@ -389,6 +389,22 @@ header.top, main, footer.foot, .lights { position: relative; z-index: 1; }
 #povwrap:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 #povwrap:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 
+/* sleigh-cam: two stacked videos crossfade between shots; text sits in fixed boxes so nothing reflows */
+.camwrap { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #02040a; }
+#camwrap[hidden] { display: none; }
+.camvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s linear; }
+.camvid.is-on { opacity: 1; }
+.cam-top, .cam-caption, .cam-note { position: absolute; margin: 0; color: #f3f0e6; text-shadow: 0 1px 3px #000, 0 0 8px #000; pointer-events: none; }
+.cam-top { top: 10px; left: 12px; right: 12px; font-size: .95rem; white-space: nowrap; overflow: hidden; }
+.cam-rec { color: #ff5a4f; font-weight: 700; letter-spacing: .04em; }
+.cam-rec.is-off { color: #b9b5aa; }
+.cam-caption { bottom: 10px; left: 12px; right: 12px; height: 1.4em; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-note { inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 12%; font-size: 1.15rem; background: rgba(2, 4, 10, .45); }
+.cam-note[hidden] { display: none; }
+.mapcard:has(#camwrap:not([hidden])) .legend { visibility: hidden; }   /* the map key means nothing here; keep its height */
+#camwrap:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; }
+#camwrap:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; }
+
 @media (pointer: coarse) {
   .chip, .btn, .mode { min-height: 40px; }
   .speed select { min-height: 40px; }
@@ -515,6 +531,7 @@ main > *, .grid2 > *, .tiles > *, .card { min-width: 0; max-width: 100%; }
     <div class="views" role="group" aria-label="Point of view">
       <button id="view-map" class="chip is-on" aria-pressed="true" title="The whole world, from the North Pole's operations room">🗺 Mission control</button>
       <button id="view-pov" class="chip" aria-pressed="false" title="Santa's seat: the team ahead, the dash console, the city coming up">🛷 From the sleigh</button>
+      <button id="view-cam" class="chip" aria-pressed="false" title="The sleigh-cam: filmed footage from Santa's seat, in real time">📹 Sleigh-cam</button>
       <button id="fullscreen" class="chip chip-aux" type="button" aria-pressed="false" title="Fill the screen with the view">⛶ Full screen</button>
       <button id="bells" class="chip chip-aux" type="button" aria-pressed="false" title="Sleigh bells and wind, made on the spot">🔔 Bells: off</button>
     </div>
@@ -546,6 +563,13 @@ main > *, .grid2 > *, .tiles > *, .card { min-width: 0; max-width: 100%; }
       <text id="pov-caption" class="pov-caption" x="16" y="490"></text>
     </svg>
     </div>
+    <div id="camwrap" class="camwrap" hidden>
+      <video id="cam-a" class="camvid" muted playsinline preload="auto" aria-label="Sleigh-cam footage from Santa's seat"></video>
+      <video id="cam-b" class="camvid" muted playsinline preload="auto" aria-hidden="true"></video>
+      <p class="cam-top"><span class="cam-rec" id="cam-rec">● LIVE</span> <span id="cam-clock" class="mono"></span></p>
+      <p class="cam-caption" id="cam-caption"></p>
+      <p class="cam-note" id="cam-note" hidden></p>
+    </div>
     <svg id="map" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label="World map showing Santa's position, his route, and the night side of Earth">
       <defs>
         <clipPath id="clip"><rect x="0" y="0" width="1000" height="500"/></clipPath>
@@ -575,6 +599,7 @@ main > *, .grid2 > *, .tiles > *, .card { min-width: 0; max-width: 100%; }
       <button id="play" class="btn primary" aria-pressed="false">▶ Play</button>
       <label class="speed">Speed
         <select id="speed">
+          <option value="1">Real time</option>
           <option value="60">1 min / s</option>
           <option value="600" selected>10 min / s</option>
           <option value="1800">30 min / s</option>
@@ -2807,6 +2832,153 @@ function sceneSpec(stop, year) {
   const water = props.filter(p => p.type === 'water');
   if (water.length > 3) { let keep = 3; for (let i = props.length - 1; i >= 0; i--) if (props[i].type === 'water') { if (keep > 0) keep--; else props.splice(i, 1); } }
   return { kit, climate, landmark, radiusKm, props };
+}
+
+// Sleigh-cam feed: which rendered clip is on screen at an instant, and how far into it.
+// Pure function of (route, time), like everything else here, so the live feed, the dress
+// rehearsal and a ?t= deep link all show the same picture. Clips are rendered in Blender
+// (the santa-film project).
+//
+// The feed follows the route's own rhythm (median stop: 9 s delivering, 21 s flying):
+// a 4 s dive into each town, the rooftops loop while delivering, a 4 s climb out, then 8 s cruise
+// passes over lit country until the next dive. Every clip in a "hop set" flies the same 7.2 km/s
+// over the same world, and clip boundaries meet at the same height, so cuts read as one flight.
+// Long legs over ocean or the far north use scenic loops instead. No 8 s pass is ever followed by
+// the same clip: at 7.2 km/s nothing within 10 km of the sleigh stays in view longer than ~1.4 s,
+// and even the horizon is gone in well under 20 s, so a repeated landscape would be a lie.
+
+
+const FEED = {
+  launch: { clip: 'launch', dur: 15, lead: 2.5 },   // starts 2.5 s before wheels-up (end of the loading dwell)
+  landing: { clip: 'landing', dur: 15, settle: 3 }, // touchdown 3 s before the tracker's "home"
+  loopDur: 8,      // cruise / rooftops / scenic loops
+  hopDur: 4,       // dive and climb
+  beat: 0.5,       // cuts land on a 0.5 s grid: one reindeer stride, so the gallop never jumps
+  scenicMin: 40,   // a leg at least this long over ocean or the far north gets scenic loops
+};
+
+const HOP_SETS = ['snow_town', 'snow_city', 'warm_town', 'warm_city'];
+const SCENIC = {
+  ocean: ['cruise_ocean', 'cruise_clouds', 'weather_storm'],
+  'ocean-warm': ['cruise_ocean', 'cruise_clouds', 'island_coast'],
+  polar: ['cruise_aurora', 'cruise_forest', 'weather_storm', 'cruise_clouds', 'weather_diamond'],
+};
+const HOP_KINDS = ['cruise_a', 'cruise_b', 'roof_a', 'roof_b', 'dive_0', 'dive_P', 'climb_L', 'climb_S', 'climb_R'];
+const CLIPS = [FEED.launch.clip, FEED.landing.clip,
+  ...HOP_SETS.flatMap(s => HOP_KINDS.map(k => `hop_${s}_${k}`)), ...new Set(Object.values(SCENIC).flat())];
+
+// Snowy only where the tracker's climate model has snow on Christmas Eve; cities at 1.5 M people.
+function hopSet(place) {
+  return `${climateFor(place).snow ? 'snow' : 'warm'}_${(place.pop || 0) >= 1.5 ? 'city' : 'town'}`;
+}
+
+function feedWindows(route) {
+  const launchStart = route.waypoints[0].depart - FEED.launch.lead * 1000;
+  const loopsStart = launchStart + FEED.launch.dur * 1000;
+  const landingStart = route.home - (FEED.landing.dur - FEED.landing.settle) * 1000;
+  return { launchStart, loopsStart, landingStart, end: landingStart + FEED.landing.dur * 1000 };
+}
+
+// ---------- the night's shot list, planned once per route ----------
+const plans = new WeakMap();
+
+function buildPlan(route, isLand) {
+  const W = route.waypoints, win = feedWindows(route);
+  const BEAT = FEED.beat * 1000, LOOP = FEED.loopDur * 1000, HOP = FEED.hopDur * 1000;
+  const grid = t => win.launchStart + Math.round((t - win.launchStart) / BEAT) * BEAT;
+  const segs = [];
+  const push = (start, end, clip, cat, extra = {}) => { if (end > start) segs.push({ start, end, clip, cat, ...extra }); };
+  let lastPass = '';
+  const passes = (start, end, pick, cat, extra) => {   // 8 s passes, never the same clip twice running
+    for (let t = start, k = 0; t < end; t += LOOP, k++) {
+      let clip = pick(k);
+      if (clip === lastPass) clip = pick(k + 1);
+      push(t, Math.min(end, t + LOOP), clip, cat, extra);
+      lastPass = clip;
+    }
+  };
+  // delivering: the two halves of a 16 s rooftop run, alternating. After a dive the first pass is
+  // roof_a (the dive ends one frame before it); a low hop to the next town just keeps alternating.
+  const roofs = (t0, t1, place, extra = {}) =>
+    passes(t0, t1, k => `hop_${hopSet(place)}_${k % 2 ? 'roof_b' : 'roof_a'}`, 'deliver', { stop: place, ...extra });
+  // which way Santa banks leaving a town: the real change of heading there
+  const climbKind = (prev, from, to) => {
+    if (!prev || !to) return 'climb_S';
+    const d = ((bearing(from, to) - bearing(prev, from) + 540) % 360) - 180;   // + = clockwise = right
+    return d > 20 ? 'climb_R' : d < -20 ? 'climb_L' : 'climb_S';
+  };
+
+  // A leg from `from` (or the Pole) to `to` (or the Pole), starting when the rooftops end.
+  // Returns nothing; the caller has already extended the rooftops by `linger`.
+  const leg = (t0, t1, prev, from, to) => {
+    const climb = from ? HOP : 0, dive = to ? HOP : 0;
+    if (t1 - t0 < climb + dive + 1000) { roofs(t0, t1, to || from, { low: true }); return; }   // next town too close to climb
+    const m0 = t0 + climb, m1 = t1 - dive;
+    const mid = stateAt(route, (m0 + m1) / 2);
+    const warm = !climateFor({ ...(to || {}), lat: mid.lat, lon: mid.lon }).snow;
+    const overWater = !isLand(mid.lon, mid.lat);
+    if (climb) push(t0, m0, `hop_${hopSet(from)}_${climbKind(prev, from, to)}`, 'climb', { stop: from });
+    let diveKind = 'dive_0';
+    if ((m1 - m0) / 1000 >= FEED.scenicMin && (mid.lat >= 58 || overWater)) {
+      const pool = mid.lat >= 58 ? SCENIC.polar : warm ? SCENIC['ocean-warm'] : SCENIC.ocean;
+      const seed = hash32(route.year, Math.round(m0 / 1000));
+      passes(m0, m1, k => pool[(seed + k) % pool.length], mid.lat >= 58 ? 'cruise-polar' : 'cruise-ocean', { stop: to });
+    } else {
+      // the 16 s cruise world in order: a, b, a, b… (a climb always hands over to a); whole passes
+      // only, so the dive starts exactly where the last half ended
+      const set = hopSet({ ...(to || from || {}), lat: mid.lat, lon: mid.lon, pop: (to || from || {}).pop });
+      const n = Math.ceil((m1 - m0) / LOOP - 1e-9);   // whole passes between a climb and a dive; legs to/from the Pole may end on a partial one
+      for (let k = 0; k < n; k++) push(m0 + k * LOOP, Math.min(m1, m0 + (k + 1) * LOOP), `hop_${set}_cruise_${'ab'[k % 2]}`,
+        overWater ? 'cruise-ocean' : 'cruise-land', { stop: to });
+      lastPass = '';
+      if (n % 2) diveKind = 'dive_P';
+    }
+    if (dive) push(m1, t1, `hop_${hopSet(to)}_${diveKind}`, 'dive', { stop: to });
+  };
+  // seconds left over after whole cruise passes: Santa lingers that long on the rooftops before climbing
+  const linger = (t0, t1, from, to) => {
+    if (!from || !to) return 0;
+    const M = t1 - t0 - 2 * HOP;
+    return M < 1000 ? 0 : M % LOOP;
+  };
+
+  push(win.launchStart, win.loopsStart, FEED.launch.clip, 'launch');
+  let t = win.loopsStart, prev = null, prevprev = null;
+  for (let i = 1; i < W.length - 1; i++) {
+    const w = W[i], arrive = grid(w.arrive), depart = grid(w.depart);
+    leg(t, arrive, prevprev, prev, w);
+    const next = i + 1 < W.length - 1 ? W[i + 1] : null;
+    const nextArrive = next ? grid(next.arrive) : win.landingStart;
+    const r = linger(depart, nextArrive, w, next);
+    roofs(arrive, depart + r, w);
+    t = depart + r; prevprev = prev; prev = w;
+  }
+  leg(t, win.landingStart, prevprev, prev, null);
+  push(win.landingStart, win.end, FEED.landing.clip, 'landing');
+  return segs;
+}
+
+function feedPlan(route, isLand = () => true) {
+  const hit = plans.get(route);
+  if (hit && hit.isLand === isLand) return hit.segs;
+  const segs = buildPlan(route, isLand);
+  plans.set(route, { isLand, segs });
+  return segs;
+}
+
+// → { clip, offset (s into the clip), loop, still, cat, shot, stop }
+function feedAt(route, time, isLand) {
+  const t = +time;
+  const w = feedWindows(route);
+  if (t < w.launchStart) return { clip: FEED.launch.clip, offset: 0, loop: false, still: true, cat: 'pre', shot: -1 };
+  if (t >= w.end) return { clip: FEED.landing.clip, offset: FEED.landing.dur - 0.05, loop: false, still: true, cat: 'home', shot: -2 };
+  const segs = feedPlan(route, isLand);
+  let lo = 0, hi = segs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (segs[m].start <= t) lo = m; else hi = m - 1; }
+  const s = segs[lo];
+  const into = Math.max(0, (t - s.start) / 1000);
+  const once = s.cat === 'launch' || s.cat === 'landing' || s.cat === 'dive' || s.cat === 'climb';
+  return { clip: s.clip, offset: once ? into : into % FEED.loopDur, loop: !once, still: false, cat: s.cat, shot: lo, stop: s.stop, low: !!s.low };
 }
 
 </script>
@@ -9161,7 +9333,7 @@ window.SantaGL = (() => {
 
     // map or Santa's view
     lastT = t;
-    if (view === 'pov') renderPov(s, t, tel); else renderMap(s, t);
+    if (view === 'pov') renderPov(s, t, tel); else if (view === 'cam') renderCam(s, t); else renderMap(s, t);
 
     // tiles
     $('t-presents').textContent = big(s.presents);
@@ -9339,13 +9511,72 @@ window.SantaGL = (() => {
     $('pov-coords').textContent = coords;
   }
 
+  // ---------- sleigh-cam: rendered footage from Santa's seat, scheduled by feedAt() ----------
+  const isLand = (lon, lat) => { let n = 0; for (const poly of landPolys) for (const ring of poly) if (pipLonLat(lon, lat, ring)) n++; return n % 2 === 1; };
+  const Cam = (() => {
+    const vids = [$('cam-a'), $('cam-b')];
+    if (!vids[0]) return null;
+    let front = 0, active = vids[0], key = '', lastSwitch = 0;   // active = the video holding the scheduled clip
+    const missing = new Set();
+    const note = txt => { $('cam-note').textContent = txt || ''; $('cam-note').toggleAttribute('hidden', !txt); };
+    for (const v of vids) v.addEventListener('error', () => { if (v.dataset.clip) missing.add(v.dataset.clip); if (lastT != null && view === 'cam') render(lastT); });
+    const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
+    function sync(f, moving) {
+      if (missing.has(f.clip)) { note('The sleigh-cam is warming up. Footage coming soon.'); return; }
+      const k = `${f.clip}:${f.shot}`;
+      const now = performance.now();
+      const realtime = mode === 'live' || speed === 1;
+      if (k !== key && (!moving || realtime || now - lastSwitch > 3000)) {   // fast rehearsal: hold each shot a moment
+        const back = vids[1 - front];
+        if (back.dataset.clip !== f.clip) { back.dataset.clip = f.clip; back.src = `feed/${f.clip}.mp4`; }
+        back.loop = f.loop;
+        seek(back, f.offset);
+        const old = vids[front];
+        const reveal = () => { back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
+        if (back.readyState >= 2) reveal(); else back.addEventListener('loadeddata', reveal, { once: true });
+        front = 1 - front; active = back; key = k; lastSwitch = now;
+      }
+      const v = active;
+      if (f.still || !moving) { v.pause(); if (Math.abs(v.currentTime - f.offset) > 0.08) seek(v, f.offset); return; }
+      if (v.paused) v.play().catch(() => { /* autoplay blocked: the still frame stays */ });
+      const dur = f.loop ? 8 : (v.duration || 15);
+      let drift = v.currentTime - f.offset; if (f.loop) drift = ((drift + dur / 2) % dur + dur) % dur - dur / 2;
+      if (realtime && Math.abs(drift) > 0.6) seek(v, f.offset);
+    }
+    return { sync, note, stop() { for (const v of vids) v.pause(); key = ''; } };
+  })();
+
+  function renderCam(s, t) {
+    if (!Cam) return;
+    const f = feedAt(route, t, isLand);
+    const live = mode === 'live';
+    $('cam-rec').textContent = live ? '● LIVE' : year < currentYear ? '● ARCHIVE' : '● REHEARSAL';
+    $('cam-rec').classList.toggle('is-off', f.still);
+    $('cam-clock').textContent = `${fmtClockUtc(t)} UTC`;
+    let cap;
+    if (f.cat === 'pre') cap = 'Parked at the Workshop';
+    else if (f.cat === 'launch') cap = 'Wheels up from the North Pole';
+    else if (f.cat === 'landing' || f.cat === 'home') cap = 'Home to the Workshop';
+    // name the town from the clip's own stop: the feed may linger a few seconds past the tracker's departure
+    else if (f.cat === 'deliver') cap = f.stop ? `${f.low ? 'Low over the rooftops toward' : 'On the rooftops of'} ${f.stop.name}, ${f.stop.country}` : 'On the rooftops';
+    else if (f.cat === 'dive') cap = `Diving into ${f.stop.name}, ${f.stop.country}`;
+    else if (f.cat === 'climb') cap = `Climbing out of ${f.stop.name}`;
+    else cap = `${f.cat === 'cruise-ocean' ? 'Over the ocean' : f.cat === 'cruise-polar' ? 'Over the far north' : 'Over the land'} · ${s.next.pole ? 'heading home' : `${s.next.name} in ${fmtDuration(s.etaMs)}`}`;
+    $('cam-caption').textContent = cap;
+    if (f.cat === 'pre') Cam.note(s.phase === 'pre' && route.launch - t > 0 ? `The sleigh-cam goes live at wheels-up, ${utcStamp(route.waypoints[0].depart)}.` : 'Loading the sleigh…');
+    else if (f.cat === 'home') Cam.note(`Santa is home. The sleigh-cam is off until next Christmas Eve.`);
+    else Cam.note('');
+    Cam.sync(f, live || playing);
+  }
+
   function setView(v) {
     view = v;
     $('map').toggleAttribute('hidden', v !== 'map'); $('povwrap').toggleAttribute('hidden', v !== 'pov'); // SVG elements have no .hidden property
-    $('view-map').classList.toggle('is-on', v === 'map'); $('view-map').setAttribute('aria-pressed', String(v === 'map'));
-    $('view-pov').classList.toggle('is-on', v === 'pov'); $('view-pov').setAttribute('aria-pressed', String(v === 'pov'));
+    $('camwrap').toggleAttribute('hidden', v !== 'cam');
+    for (const id of ['map', 'pov', 'cam']) { $(`view-${id}`).classList.toggle('is-on', v === id); $(`view-${id}`).setAttribute('aria-pressed', String(v === id)); }
     try { localStorage.setItem('santa_view', v); } catch { /* private window etc. */ }
     if (GL) { if (v === 'pov') GL.start(); else GL.stop(); }
+    if (Cam && v !== 'cam') Cam.stop();
     if (lastT != null) render(lastT);
   }
 
@@ -9370,12 +9601,13 @@ window.SantaGL = (() => {
   // ---------- wiring ----------
   // fullscreen for the view box (the renderer follows the element's size)
   (() => {
-    const btn = $('fullscreen'), wrap = $('povwrap'); if (!btn) return;
+    const btn = $('fullscreen'); if (!btn) return;
     const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
     const paint = () => { const on = isFs(); btn.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; btn.setAttribute('aria-pressed', String(on)); };
     btn.onclick = () => {
       if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
-      if (view !== 'pov') setView('pov');
+      if (view === 'map') setView('pov');
+      const wrap = view === 'cam' ? $('camwrap') : $('povwrap');
       const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen; if (req) req.call(wrap);
     };
     document.addEventListener('fullscreenchange', paint); document.addEventListener('webkitfullscreenchange', paint); paint();
@@ -9390,6 +9622,7 @@ window.SantaGL = (() => {
   })();
   $('view-map').onclick = () => setView('map');
   $('view-pov').onclick = () => setView('pov');
+  $('view-cam').onclick = () => setView('cam');
   $('mode-live').onclick = () => setMode('live');
   $('mode-preview').onclick = () => setMode('preview');
   $('hint-preview').onclick = () => setMode('preview');
@@ -9435,11 +9668,16 @@ window.SantaGL = (() => {
   const yParam = params.get('y') ? parseInt(params.get('y'), 10) : NaN;
   let savedView = null; try { savedView = localStorage.getItem('santa_view'); } catch { /* ignore */ }
   const wantView = params.get('view') || savedView;
+  if (wantView === 'cam') setView('cam');
   if (wantView === 'pov') { view = 'pov'; $('map').toggleAttribute('hidden', true); $('povwrap').toggleAttribute('hidden', false); $('view-map').classList.remove('is-on'); $('view-pov').classList.add('is-on'); $('view-pov').setAttribute('aria-pressed', 'true'); $('view-map').setAttribute('aria-pressed', 'false'); }
   if (!Number.isNaN(tParam)) { applyYear(new Date(tParam).getUTCFullYear()); setMode('preview', tParam); }
   else if (!Number.isNaN(yParam) && yParam !== currentYear) { setYear(yParam); }
   else { applyYear(currentYear); setMode(params.get('mode') === 'preview' ? 'preview' : 'live'); }
   if (GL && view === 'pov') GL.start();
+  // ?speed=1&play=1: a link that starts the rehearsal playing (e.g. the sleigh-cam in real time)
+  const pSpeed = +params.get('speed');
+  if (pSpeed > 0) { speed = pSpeed; const sel = $('speed'); if ([...sel.options].some(o => +o.value === pSpeed)) sel.value = String(pSpeed); }
+  if (params.get('play') === '1' && mode === 'preview') setPlaying(true);
   requestAnimationFrame(frame);
 })();
 

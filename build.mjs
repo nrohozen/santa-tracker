@@ -22,6 +22,7 @@ const stripEsm = src => src
 
 let engineJs = stripEsm(read('src/stops.mjs')) + '\n' + stripEsm(read('src/engine.mjs'));
 if (has('src/scenery.mjs')) engineJs += '\n' + stripEsm(read('src/scenery.mjs'));
+if (has('src/feed.mjs')) engineJs += '\n' + stripEsm(read('src/feed.mjs'));
 const uiJs = read('src/ui.js');
 const view3dJs = read('src/three-view.js');
 const sceneryJs = has('src/three-scenery.js') ? read('src/three-scenery.js') : '/* three-scenery.js pending */';

@@ -1,13 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRoute } from '../src/engine.mjs';
-import { feedAt, feedWindows, feedPlan, hopSet, FEED, SCENIC, CLIPS } from '../src/feed.mjs';
+import { KITS } from '../src/scenery.mjs';
+import { feedAt, feedNext, feedWindows, feedPlan, feedKitFor, FEED, FEED_CLIPS, FEED_CLIP, FEED_KITS, FEED_KIT_OF_REGION } from '../src/feed.mjs';
 
 const route = buildRoute(2026);
 const w = feedWindows(route);
 const at = iso => feedAt(route, Date.parse(iso));
+// a crude globe for the tests: the open Pacific and the southern ocean are water
+const isLand = (lon, lat) => !(lat < -50 || (lat < 55 && (lon < -125 || lon > 165)));
 const plan = feedPlan(route);
+const wet = feedPlan(route, isLand);
 const stop = name => route.waypoints.find(x => x.name === name);
+const MS = FEED.beat * 1000;
 
 test('launch clip lines up with wheels-up and the landing with home', () => {
   assert.equal(new Date(w.launchStart).toISOString(), '2026-12-24T09:05:57.500Z');
@@ -16,50 +21,142 @@ test('launch clip lines up with wheels-up and the landing with home', () => {
 });
 
 test('before, during and after the flight', () => {
-  assert.deepEqual([at('2026-12-24T08:00:00Z').clip, at('2026-12-24T08:00:00Z').still], ['launch', true]);
+  assert.deepEqual([at('2026-12-24T08:00:00Z').clip, at('2026-12-24T08:00:00Z').still], ['pole_launch', true]);
   const l = at('2026-12-24T09:06:00Z');
-  assert.equal(l.clip, 'launch');
+  assert.equal(l.clip, 'pole_launch');
   assert.ok(Math.abs(l.offset - 2.5) < 1e-9, 'wheels-up is 2.5 s into the launch clip');
-  assert.equal(at('2026-12-25T12:14:57Z').clip, 'landing');
-  assert.deepEqual([at('2026-12-25T13:00:00Z').clip, at('2026-12-25T13:00:00Z').still], ['landing', true]);
+  assert.equal(at('2026-12-25T12:14:57Z').clip, 'pole_landing');
+  assert.deepEqual([at('2026-12-25T13:00:00Z').clip, at('2026-12-25T13:00:00Z').still], ['pole_landing', true]);
 });
 
-test('the plan covers the whole night with no gaps or overlaps, cuts on the 0.5 s beat', () => {
-  assert.equal(plan[0].start, w.launchStart);
-  assert.equal(plan.at(-1).end, w.end);
-  for (let i = 1; i < plan.length; i++) {
-    assert.equal(plan[i].start, plan[i - 1].end, `gap/overlap at ${i}`);
-    assert.equal((plan[i].start - w.launchStart) % (FEED.beat * 1000), 0, 'cut off the beat');
+test('the pose graph: every kit can go round a whole delivery from CRUISE back to CRUISE', () => {
+  for (const kit of FEED_KITS) {
+    const edges = FEED_CLIPS.filter(c => c.kit === kit || c.kit === 'any');
+    const seen = new Set(['CRUISE']), queue = ['CRUISE'];
+    while (queue.length) { const s = queue.shift(); for (const c of edges) if (c.from === s && !seen.has(c.to)) { seen.add(c.to); queue.push(c.to); } }
+    for (const st of ['PARKED_1', 'STANDING_2', 'AT_ENTRY_3', 'INSIDE']) assert.ok(seen.has(st), `${kit}: ${st} unreachable`);
+    for (const st of seen) assert.ok(edges.some(c => c.from === st), `${kit}: ${st} is a dead end`);
+    assert.equal(edges.filter(c => c.kind.startsWith('in_')).length, 10, `${kit}: ten interiors`);
   }
-  for (const s of plan) assert.ok(CLIPS.includes(s.clip), s.clip);
+  assert.equal(new Set(FEED_CLIPS.map(c => c.id)).size, FEED_CLIPS.length, 'clip ids are unique');
 });
 
-test('every stop: dive in, rooftops while delivering, climb out (unless the next town is too close)', () => {
-  const kiri = stop('Kiritimati');
-  const i = plan.findIndex(s => s.cat === 'deliver' && s.stop === kiri);
-  const j = plan.findLastIndex(s => s.cat === 'deliver' && s.stop === kiri);
-  assert.match(plan[i - 1].clip, /^hop_warm_town_dive_[0P]$/, 'Kiritimati: tropical, small');
-  assert.equal(plan[i].clip, 'hop_warm_town_roof_a', 'the rooftops start where the dive ends');
-  assert.match(plan[j + 1].clip, /^hop_warm_town_climb_[LSR]$/);
-  assert.ok(plan[j].end - kiri.depart <= FEED.loopDur * 1000, 'lingering on the rooftops is less than one pass');
-});
-
-test('continuity rules: climb hands over to cruise a; whole passes; the dive matches the last half', () => {
-  let checked = 0, afterClimb = false;
-  for (let i = 0; i < plan.length; i++) {
-    const s = plan[i];
-    if (s.cat === 'climb') afterClimb = true;
-    else if (s.cat === 'dive' || s.cat === 'deliver' || s.cat === 'landing') afterClimb = false;
-    if (s.cat === 'climb' && plan[i + 1].clip.includes('_cruise_')) assert.match(plan[i + 1].clip, /_cruise_a$/);
-    if (s.cat === 'dive' && plan[i - 1].clip.includes('_cruise_')) {
-      const last = plan[i - 1].clip;
-      assert.equal(s.clip.endsWith('dive_P'), last.endsWith('_cruise_a'), `dive ${i} after ${last}`);
-      checked++;
+for (const [name, p] of [['all-land', plan], ['with oceans', wet]]) {
+  test(`${name}: the plan covers the whole night, cut on the 0.5 s beat, every clip in the library`, () => {
+    assert.equal(p[0].start, w.launchStart);
+    assert.equal(p.at(-1).end, w.end);
+    for (let i = 1; i < p.length; i++) {
+      assert.equal(p[i].start, p[i - 1].end, `gap/overlap at ${i}`);
+      assert.equal((p[i].start - w.launchStart) % MS, 0, `cut off the beat at ${i}`);
     }
-    if (afterClimb && s.clip.includes('_cruise_') && plan[i + 1].cat !== 'landing') assert.equal(s.end - s.start, FEED.loopDur * 1000, 'hop cruise passes between a climb and a dive are whole');
-    if (s.cat === 'dive' || s.cat === 'climb') assert.equal(s.end - s.start, FEED.hopDur * 1000);
+    for (const s of p) assert.ok(FEED_CLIP[s.clip], s.clip);
+  });
+
+  test(`${name}: every cut joins matching poses (the pose graph holds across the whole night)`, () => {
+    for (let i = 1; i < p.length; i++) {
+      const a = FEED_CLIP[p[i - 1].clip], b = FEED_CLIP[p[i].clip];
+      assert.equal(a.to, b.from, `${i}: ${a.id} (→${a.to}) cuts to ${b.id} (${b.from}→)`);
+    }
+  });
+
+  test(`${name}: real time, 1×: a clip is never stretched or looped, only left early on its cut marks`, () => {
+    for (const s of p) {
+      const c = FEED_CLIP[s.clip], len = (s.end - s.start) / 1000;
+      assert.ok(len <= c.dur + 1e-9, `${s.clip} plays ${len} s of ${c.dur}`);
+      if (len < c.dur - 1e-9) {
+        assert.ok(c.cuts === 'any' || (c.cuts && Math.abs(len / c.cuts - Math.round(len / c.cuts)) < 1e-9), `${s.clip} left at ${len} s`);
+      }
+      if (c.cuts !== 'any') assert.ok(len >= FEED.minPiece, `${s.clip}: a ${len} s sliver`);
+    }
+  });
+
+  test(`${name}: the same clip never plays twice in a row`, () => {
+    for (let i = 1; i < p.length; i++) assert.notEqual(p[i].clip, p[i - 1].clip, `${i}: ${p[i].clip}`);
+  });
+
+  test(`${name}: a change of world always passes through a cloud`, () => {
+    const worldOf = s => (FEED_KITS.includes(s.kit) ? s.kit : s.cat);   // a kit's clips, or sea / night / polar / cloud
+    for (let i = 1; i < p.length; i++) {
+      const a = worldOf(p[i - 1]), b = worldOf(p[i]);
+      if (a !== b && a !== 'cloud' && b !== 'cloud' && p[i - 1].cat !== 'launch' && p[i].cat !== 'landing') assert.fail(`${i}: ${p[i - 1].clip} → ${p[i].clip}`);
+    }
+  });
+}
+
+test('landings touch down within 2 s (plus the beat) of the real arrival of the stop on screen', () => {
+  const lands = plan.filter(s => s.cat === 'land');
+  assert.ok(lands.length > 500, `${lands.length} landings`);
+  for (const s of lands) assert.ok(Math.abs(s.start + FEED.touch * 1000 - s.stop.arrive) <= 2000 + MS, s.stop.name);
+});
+
+test('a delivery runs in order: dismount, walk, enter, inside, exit, back, mount, all at one house; then hop or climb', () => {
+  let checked = 0;
+  for (let i = 0; i < plan.length; i++) {
+    if (plan[i].cat !== 'enter') continue;
+    let j = i + 1, inside = 0;
+    for (; plan[j].cat === 'inside'; j++) inside += plan[j].end - plan[j].start;
+    assert.ok(inside >= FEED.insideMin * 1000, `only ${inside} ms inside at ${plan[i].stop.name}`);
+    const ring = [plan[i - 2], plan[i - 1], plan[j], plan[j + 1], plan[j + 2]];
+    assert.deepEqual(ring.map(s => s.cat), ['dismount', 'walk', 'exit', 'back', 'mount']);
+    for (const s of ring) assert.equal(s.house, plan[i].house, 'one house per cycle');
+    assert.ok(['hop', 'climb'].includes(plan[j + 3].cat), `after mount: ${plan[j + 3].cat}`);
+    checked++;
   }
-  assert.ok(checked > 100, `checked ${checked} dives`);
+  assert.ok(checked > 500, `${checked} cycles`);
+});
+
+test('a long stop takes several houses, roof to roof, and takes off at the real departure', () => {
+  const kiri = stop('Kiritimati');
+  assert.equal(kiri.depart - kiri.arrive, 6 * 60_000);
+  const visit = plan.filter(s => s.stop === kiri && !['cruise', 'cloud', 'sea', 'night', 'polar'].includes(s.cat));
+  const houses = visit.filter(s => s.cat === 'enter').map(s => s.house);
+  assert.ok(houses.length >= 4, `${houses.length} houses`);
+  for (let i = 1; i < houses.length; i++) assert.notEqual(houses[i], houses[i - 1], 'the hop goes to the next roof');
+  const climb = visit.find(s => s.cat === 'climb');
+  assert.ok(Math.abs(climb.start - kiri.depart) <= MS, `climbs ${climb.start - kiri.depart} ms off the departure`);
+  assert.equal(visit[0].kit, 'sydney', 'Kiritimati (a Pacific island) uses the Sydney kit');
+});
+
+test('a short stop still gets one whole cycle; the feed keeps delivering after the tracker moves on', () => {
+  const moscow = stop('Moscow');
+  assert.ok(moscow.depart - moscow.arrive < 3000, 'Moscow: a 2.3 s stop');
+  const f = at('2026-12-24T20:45:30Z');
+  assert.equal(f.stop, moscow, 'still delivering in Moscow 38 s later');
+  assert.equal(f.kit, 'krakow');
+});
+
+test('regions → kits: every region has a kit, the hero cities get their own, snow goes to Kraków', () => {
+  for (const r of KITS) assert.ok(FEED_KITS.includes(FEED_KIT_OF_REGION[r]), r);
+  assert.deepEqual(['Kraków', 'Tokyo', 'Oaxaca', 'Sydney'].map(n => feedKitFor(stop(n))), ['krakow', 'tokyo', 'oaxaca', 'sydney']);
+  assert.equal(feedKitFor(stop('Chicago')), 'krakow', 'snowy Chicago');
+  assert.equal(feedKitFor(stop('Los Angeles')), 'sydney');
+  assert.equal(feedKitFor(stop('Mumbai')), 'oaxaca');
+});
+
+test('the hero cities are delivered on camera', () => {
+  for (const n of ['Sydney', 'Tokyo', 'Kraków', 'Oaxaca']) assert.ok(plan.some(x => x.cat === 'land' && x.stop === stop(n)), `${n} not landed`);
+});
+
+test('long legs fly high (ocean, dark country, the far north), never minutes over one looping town', () => {
+  const first = wet.filter(s => s.end <= stop('Kiritimati').arrive - 8000 && s.cat !== 'launch');
+  assert.ok(first.every(s => ['sea', 'polar', 'night', 'cloud'].includes(s.cat)), 'the 54 min leg to Kiritimati');
+  assert.ok(first.some(s => s.cat === 'sea'), 'over the Pacific');
+  let run = 0;
+  for (const s of wet) {
+    run = s.cat === 'cruise' ? run + (s.end - s.start) : 0;
+    assert.ok(run < FEED.scenicMin * 1000 + 4000, `${s.clip}: ${run} ms over one town`);
+  }
+});
+
+test('the privacy tag: on behind the blur, off outside', () => {
+  const i = plan.findIndex(s => s.cat === 'enter');
+  assert.equal(feedAt(route, plan[i].start + 1000).privacy, false, 'walking up to the door');
+  assert.equal(feedAt(route, plan[i].start + 3500).privacy, true, 'the blur ramps in');
+  assert.equal(feedAt(route, plan[i + 1].start + 5000).privacy, true, 'inside');
+  const x = plan.findIndex((s, k) => k > i && s.cat === 'exit');
+  assert.equal(feedAt(route, plan[x].start + 500).privacy, true);
+  assert.equal(feedAt(route, plan[x].start + 1500).privacy, false, 'back out on the roof');
+  assert.equal(feedAt(route, plan[x + 1].start + 1000).privacy, false);
 });
 
 test('climbs bank the way the route actually turns', () => {
@@ -67,33 +164,11 @@ test('climbs bank the way the route actually turns', () => {
   assert.deepEqual([...kinds].sort(), ['L', 'R', 'S']);
 });
 
-test('the same clip never plays twice in a row', () => {
-  for (let i = 1; i < plan.length; i++) {
-    const a = plan[i - 1], b = plan[i];
-    const loops = c => c.startsWith('cruise') || c === 'deliver';
-    if (loops(a.cat) && loops(b.cat)) assert.notEqual(a.clip, b.clip, `pass ${i}`);
-  }
-});
-
-test('no 8 s pass is longer than one loop (a loop never repeats on screen)', () => {
-  for (const s of plan) if (s.cat.startsWith('cruise') || s.cat === 'deliver') assert.ok(s.end - s.start <= FEED.loopDur * 1000);
-});
-
-test('long ocean legs go scenic; the far north gets the polar set', () => {
-  const first = feedAt(route, w.loopsStart + 10 * 60 * 1000, (lon, lat) => false);
-  assert.ok(first.cat === 'cruise-polar' || first.cat === 'cruise-ocean');
-  assert.ok([...SCENIC.polar, ...SCENIC.ocean, ...SCENIC['ocean-warm']].includes(first.clip));
-});
-
-test('snow only where the climate model has snow; cities by population', () => {
-  assert.equal(hopSet({ name: 'Moscow', lat: 55.75, lon: 37.6, pop: 12.5 }), 'snow_city');
-  assert.equal(hopSet({ name: 'Tromsø', lat: 69.6, lon: 19, pop: 0.08 }), 'snow_town');
-  assert.equal(hopSet({ name: 'Tokyo', lat: 35.7, lon: 139.7, pop: 37 }), 'warm_city');
-  assert.equal(hopSet({ name: 'Kiritimati', lat: 1.87, lon: -157.4, pop: 0.006 }), 'warm_town');
-  assert.equal(hopSet({ name: 'Columbus', lat: 39.96, lon: -83, pop: 2.1 }), 'snow_city', 'a known cold city keeps its snow');
-});
-
-test('deterministic: the same instant always shows the same frame', () => {
-  const t = Date.parse('2026-12-24T20:44:52Z');
-  assert.deepEqual(feedAt(route, t), feedAt(route, t));
+test('feedAt runs forward at 1× inside a shot, and feedNext names the next one', () => {
+  const t = Date.parse('2026-12-24T15:12:40Z');
+  const a = feedAt(route, t), b = feedAt(route, t + 1500);
+  if (a.shot === b.shot) assert.ok(Math.abs(b.offset - a.offset - 1.5) < 1e-9);
+  const n = feedNext(route, t);
+  assert.equal(n.start, a.until);
+  assert.equal(feedAt(route, n.start).clip, n.clip);
 });

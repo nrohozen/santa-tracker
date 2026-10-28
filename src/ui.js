@@ -510,37 +510,43 @@
     $('pov-coords').textContent = coords;
   }
 
-  // ---------- sleigh-cam: rendered footage from Santa's seat, scheduled by feedAt() ----------
+  // ---------- hat-cam: rendered footage from the camera on Santa's hat, scheduled by feedAt() ----------
   const isLand = (lon, lat) => { let n = 0; for (const poly of landPolys) for (const ring of poly) if (pipLonLat(lon, lat, ring)) n++; return n % 2 === 1; };
   const Cam = (() => {
     const vids = [$('cam-a'), $('cam-b')];
     if (!vids[0]) return null;
-    let front = 0, active = vids[0], key = '', lastSwitch = 0;   // active = the video holding the scheduled clip
+    let front = 0, key = '', lastSwitch = 0;   // vids[front] holds the scheduled clip; the other preloads the next one
     const missing = new Set();
     const note = txt => { $('cam-note').textContent = txt || ''; $('cam-note').toggleAttribute('hidden', !txt); };
     for (const v of vids) v.addEventListener('error', () => { if (v.dataset.clip) missing.add(v.dataset.clip); if (lastT != null && view === 'cam') render(lastT); });
     const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
-    function sync(f, moving) {
-      if (missing.has(f.clip)) { note('The sleigh-cam is warming up. Footage coming soon.'); return; }
+    const load = (v, clip) => { if (v.dataset.clip !== clip) { v.dataset.clip = clip; v.src = `feed/${clip}.mp4`; } };
+    function sync(f, next, moving) {
+      $('camwrap').dataset.want = `${f.clip}@${f.offset.toFixed(2)}@${f.privacy ? 1 : 0}`;   // for tools/camprobe.mjs
+      if (missing.has(f.clip)) { note('The hat-cam is warming up. Footage coming soon.'); return; }
       const k = `${f.clip}:${f.shot}`;
       const now = performance.now();
       const realtime = mode === 'live' || speed === 1;
       if (k !== key && (!moving || realtime || now - lastSwitch > 3000)) {   // fast rehearsal: hold each shot a moment
-        const back = vids[1 - front];
-        if (back.dataset.clip !== f.clip) { back.dataset.clip = f.clip; back.src = `feed/${f.clip}.mp4`; }
-        back.loop = f.loop;
+        // clips meet on matching poses, so a shot change is a hard cut; the next clip is normally
+        // already loaded in the hidden video, so the cut lands on time
+        const back = vids[1 - front], old = vids[front];
+        load(back, f.clip);
         seek(back, f.offset);
-        const old = vids[front];
-        const reveal = () => { back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
-        if (back.readyState >= 2) reveal(); else back.addEventListener('loadeddata', reveal, { once: true });
-        front = 1 - front; active = back; key = k; lastSwitch = now;
+        // (a preloaded clip has already fired loadeddata, so also take the end of the seek)
+        let done = false;
+        const reveal = () => { if (done || vids[front] !== back) return; done = true; back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
+        front = 1 - front; key = k; lastSwitch = now;
+        if (back.readyState >= 2) reveal();
+        else for (const ev of ['loadeddata', 'seeked', 'canplay']) back.addEventListener(ev, reveal, { once: true });
       }
-      const v = active;
+      const v = vids[front], spare = vids[1 - front];
+      if (next && realtime && v.classList.contains('is-on') && !spare.classList.contains('is-on') && !missing.has(next.clip) && spare.dataset.clip !== next.clip) {
+        load(spare, next.clip); spare.pause(); seek(spare, 0);
+      }
       if (f.still || !moving) { v.pause(); if (Math.abs(v.currentTime - f.offset) > 0.08) seek(v, f.offset); return; }
       if (v.paused) v.play().catch(() => { /* autoplay blocked: the still frame stays */ });
-      const dur = f.loop ? 8 : (v.duration || 15);
-      let drift = v.currentTime - f.offset; if (f.loop) drift = ((drift + dur / 2) % dur + dur) % dur - dur / 2;
-      if (realtime && Math.abs(drift) > 0.6) seek(v, f.offset);
+      if (realtime && Math.abs(v.currentTime - f.offset) > 0.6) seek(v, f.offset);
     }
     return { sync, note, stop() { for (const v of vids) v.pause(); key = ''; } };
   })();
@@ -551,21 +557,21 @@
     const live = mode === 'live';
     $('cam-rec').textContent = live ? '● LIVE' : year < currentYear ? '● ARCHIVE' : '● REHEARSAL';
     $('cam-rec').classList.toggle('is-off', f.still);
-    $('cam-clock').textContent = `${fmtClockUtc(t)} UTC`;
+    $('cam-clock').textContent = new Date(t).toISOString().slice(0, 19) + 'Z';   // body-cam style: ISO, UTC
+    $('cam-privacy').toggleAttribute('hidden', !f.privacy);
+    // the caption follows the tracker's real stop: on a busy stretch the footage may still be finishing
+    // a delivery a few stops back (playback is 1×, always)
     let cap;
     if (f.cat === 'pre') cap = 'Parked at the Workshop';
     else if (f.cat === 'launch') cap = 'Wheels up from the North Pole';
     else if (f.cat === 'landing' || f.cat === 'home') cap = 'Home to the Workshop';
-    // name the town from the clip's own stop: the feed may linger a few seconds past the tracker's departure
-    else if (f.cat === 'deliver') cap = f.stop ? `${f.low ? 'Low over the rooftops toward' : 'On the rooftops of'} ${f.stop.name}, ${f.stop.country}` : 'On the rooftops';
-    else if (f.cat === 'dive') cap = `Diving into ${f.stop.name}, ${f.stop.country}`;
-    else if (f.cat === 'climb') cap = `Climbing out of ${f.stop.name}`;
-    else cap = `${f.cat === 'cruise-ocean' ? 'Over the ocean' : f.cat === 'cruise-polar' ? 'Over the far north' : 'Over the land'} · ${s.next.pole ? 'heading home' : `${s.next.name} in ${fmtDuration(s.etaMs)}`}`;
+    else if (s.status === 'delivering') cap = `${s.at.name}, ${s.at.country}`;
+    else cap = s.next.pole ? 'Heading home to the Workshop' : `Next: ${s.next.name}, ${s.next.country} in ${fmtDuration(s.etaMs)}`;
     $('cam-caption').textContent = cap;
-    if (f.cat === 'pre') Cam.note(s.phase === 'pre' && route.launch - t > 0 ? `The sleigh-cam goes live at wheels-up, ${utcStamp(route.waypoints[0].depart)}.` : 'Loading the sleigh…');
-    else if (f.cat === 'home') Cam.note(`Santa is home. The sleigh-cam is off until next Christmas Eve.`);
+    if (f.cat === 'pre') Cam.note(s.phase === 'pre' && route.launch - t > 0 ? `The hat-cam goes live at wheels-up, ${utcStamp(route.waypoints[0].depart)}.` : 'Loading the sleigh…');
+    else if (f.cat === 'home') Cam.note(`Santa is home. The hat-cam is off until next Christmas Eve.`);
     else Cam.note('');
-    Cam.sync(f, live || playing);
+    Cam.sync(f, f.still ? null : feedNext(route, t, isLand), live || playing);
   }
 
   function setView(v) {
@@ -673,7 +679,7 @@
   else if (!Number.isNaN(yParam) && yParam !== currentYear) { setYear(yParam); }
   else { applyYear(currentYear); setMode(params.get('mode') === 'preview' ? 'preview' : 'live'); }
   if (GL && view === 'pov') GL.start();
-  // ?speed=1&play=1: a link that starts the rehearsal playing (e.g. the sleigh-cam in real time)
+  // ?speed=1&play=1: a link that starts the rehearsal playing (e.g. the hat-cam in real time)
   const pSpeed = +params.get('speed');
   if (pSpeed > 0) { speed = pSpeed; const sel = $('speed'); if ([...sel.options].some(o => +o.value === pSpeed)) sel.value = String(pSpeed); }
   if (params.get('play') === '1' && mode === 'preview') setPlaying(true);

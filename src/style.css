@@ -370,13 +370,17 @@ header.top, main, footer.foot, .lights { position: relative; z-index: 1; }
 #povwrap:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 #povwrap:-webkit-full-screen { aspect-ratio: auto; width: 100vw; height: 100vh; border-radius: 0; background: #02040a; }
 
-/* sleigh-cam: two stacked videos crossfade between shots; text sits in fixed boxes so nothing reflows */
+/* hat-cam: two stacked videos, hard cuts between shots (clips meet on matching poses); a body-cam
+   overlay; text sits in fixed boxes so nothing reflows */
 .camwrap { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #02040a; }
 #camwrap[hidden] { display: none; }
-.camvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s linear; }
+.camvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .camvid.is-on { opacity: 1; }
-.cam-top, .cam-caption, .cam-note { position: absolute; margin: 0; color: #f3f0e6; text-shadow: 0 1px 3px #000, 0 0 8px #000; pointer-events: none; }
-.cam-top { top: 10px; left: 12px; right: 12px; font-size: .95rem; white-space: nowrap; overflow: hidden; }
+.cam-top, .cam-stamp, .cam-privacy, .cam-caption, .cam-note { position: absolute; margin: 0; color: #f3f0e6; text-shadow: 0 1px 3px #000, 0 0 8px #000; pointer-events: none; }
+.cam-top { top: 10px; left: 12px; font-size: .95rem; white-space: nowrap; }
+.cam-stamp { top: 10px; right: 12px; text-align: right; font-size: .8rem; line-height: 1.3; white-space: nowrap; }
+.cam-privacy { top: 3.4em; right: 12px; padding: .1em .45em; font-size: .78rem; font-weight: 700; letter-spacing: .06em; color: #1a1205; text-shadow: none; background: #f2b33d; border-radius: 2px; }
+.cam-privacy[hidden] { display: none; }
 .cam-rec { color: #ff5a4f; font-weight: 700; letter-spacing: .04em; }
 .cam-rec.is-off { color: #b9b5aa; }
 .cam-caption { bottom: 10px; left: 12px; right: 12px; height: 1.4em; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

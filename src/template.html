@@ -83,7 +83,7 @@
     <div class="views" role="group" aria-label="Point of view">
       <button id="view-map" class="chip is-on" aria-pressed="true" title="The whole world, from the North Pole's operations room">🗺 Mission control</button>
       <button id="view-pov" class="chip" aria-pressed="false" title="Santa's seat: the team ahead, the dash console, the city coming up">🛷 From the sleigh</button>
-      <button id="view-cam" class="chip" aria-pressed="false" title="The sleigh-cam: filmed footage from Santa's seat, in real time">📹 Sleigh-cam</button>
+      <button id="view-cam" class="chip" aria-pressed="false" title="The hat-cam: footage from the camera on Santa's hat, in real time">📹 Hat-cam</button>
       <button id="fullscreen" class="chip chip-aux" type="button" aria-pressed="false" title="Fill the screen with the view">⛶ Full screen</button>
       <button id="bells" class="chip chip-aux" type="button" aria-pressed="false" title="Sleigh bells and wind, made on the spot">🔔 Bells: off</button>
     </div>
@@ -116,9 +116,11 @@
     </svg>
     </div>
     <div id="camwrap" class="camwrap" hidden>
-      <video id="cam-a" class="camvid" muted playsinline preload="auto" aria-label="Sleigh-cam footage from Santa's seat"></video>
+      <video id="cam-a" class="camvid" muted playsinline preload="auto" aria-label="Footage from the camera on Santa's hat"></video>
       <video id="cam-b" class="camvid" muted playsinline preload="auto" aria-hidden="true"></video>
-      <p class="cam-top"><span class="cam-rec" id="cam-rec">● LIVE</span> <span id="cam-clock" class="mono"></span></p>
+      <p class="cam-top"><span class="cam-rec" id="cam-rec">● LIVE</span></p>
+      <p class="cam-stamp mono"><span id="cam-clock"></span><br>NP-HATCAM X24 · 1225-01</p>
+      <p class="cam-privacy mono" id="cam-privacy" hidden>PRIVACY · INTERIOR</p>
       <p class="cam-caption" id="cam-caption"></p>
       <p class="cam-note" id="cam-note" hidden></p>
     </div>

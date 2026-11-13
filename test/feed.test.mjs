@@ -128,8 +128,12 @@ test('a short stop still gets one whole cycle; the feed keeps delivering after t
 test('regions → kits: every region has a kit, the hero cities get their own, snow goes to Kraków', () => {
   for (const r of KITS) assert.ok(FEED_KITS.includes(FEED_KIT_OF_REGION[r]), r);
   assert.deepEqual(['Kraków', 'Tokyo', 'Oaxaca', 'Sydney'].map(n => feedKitFor(stop(n))), ['krakow', 'tokyo', 'oaxaca', 'sydney']);
-  assert.equal(feedKitFor(stop('Chicago')), 'krakow', 'snowy Chicago');
-  assert.equal(feedKitFor(stop('Los Angeles')), 'sydney');
+  assert.equal(feedKitFor(stop('Chicago')), 'columbus', 'the US kit wins over the snow flag below 49.5°N');
+  assert.equal(feedKitFor(stop('Anchorage')), 'krakow', 'sub-arctic: the snowy kit');
+  assert.equal(feedKitFor(stop('Moscow')), 'krakow');
+  assert.equal(feedKitFor(stop('Columbus')), 'columbus');
+  assert.equal(feedKitFor(stop('Los Angeles')), 'columbus', 'the US outside the snow: the Midwest suburb');
+  assert.equal(feedKitFor(stop('Auckland')), 'sydney', "'north-american' scenery, but New Zealand stays with Sydney");
   assert.equal(feedKitFor(stop('Mumbai')), 'oaxaca');
 });
 

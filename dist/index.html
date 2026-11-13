@@ -2890,26 +2890,33 @@ const HC_FIXED = HC_CYCLE.dismount + HC_CYCLE.walk + HC_CYCLE.enter + HC_CYCLE.e
 const HC_PRIVACY = { enter: [3.0, 4.0], exit: [0, 1.0] };
 const HC_PRIVACY_KIT = { sydney: { enter: [2.033, 4.0], exit: [0, 1.2] }, oaxaca: { enter: [2.067, 4.0], exit: [0, 1.067] } };
 
-const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney'];
+const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney', 'columbus'];
 
 // Regions (scenery.mjs) → hero kits. One table, so a later kit only changes a line here.
 // Snow (climateFor) always takes the Kraków kit: it is the only snowy one.
+//   columbus  a Midwest suburb (two storeys, siding, shingles, brick chimneys, eave lights): the US and
+//           Canada outside the snow. By country, not region: scenery's 'north-american' also holds
+//           Australia and New Zealand, which stay with Sydney.
 //   krakow  steep tile/slate gables, a roof hatch, light snow: Europe, the Nordics, Russia and its neighbours
 //   tokyo   two-storey houses, balconies, dense overhead wires: East Asia, and the dense, wired streets
 //           of tropical Asia (Bangkok, Hanoi, Manila)
 //   oaxaca  flat azoteas, water tanks, rebar, a stair down to the patio: Latin America, and the flat-roofed,
 //           tank-topped cities of the Middle East, South Asia and the Sahel
-//   sydney  hip roofs (terracotta, corrugated metal), verandahs, gum trees: the US and Canada outside the
-//           snow, Australia and New Zealand, the Pacific islands, and Africa's pitched metal roofs
+//   sydney  hip roofs (terracotta, corrugated metal), verandahs, gum trees: Australia and New Zealand,
+//           the Pacific islands, and Africa's pitched metal roofs
 const FEED_KIT_OF_REGION = {
   european: 'krakow', nordic: 'krakow', eastern: 'krakow',
   'east-asia': 'tokyo', 'tropical-asia': 'tokyo',
   latin: 'oaxaca', 'middle-east': 'oaxaca', 'south-asia': 'oaxaca', sahel: 'oaxaca',
   'north-american': 'sydney', island: 'sydney', african: 'sydney',
 };
-const HERO_STOPS = new Set(['Sydney', 'Tokyo', 'Kraków', 'Oaxaca']);
+const FEED_KIT_OF_COUNTRY = { USA: 'columbus', Canada: 'columbus' };
+const HERO_STOPS = new Set(['Sydney', 'Tokyo', 'Kraków', 'Oaxaca', 'Columbus']);
 
 function feedKitFor(stop) {
+  // the US kit wins over scenery's snow flag (which takes in Columbus, New York, Chicago...): only the
+  // sub-arctic stops (Winnipeg, Calgary, Edmonton, Juneau, Anchorage) go to the snowy Kraków kit
+  if (FEED_KIT_OF_COUNTRY[stop.country] && stop.lat < 49.5) return FEED_KIT_OF_COUNTRY[stop.country];
   if (climateFor(stop).snow) return 'krakow';
   return FEED_KIT_OF_REGION[regionFor(stop)] || 'krakow';
 }

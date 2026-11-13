@@ -221,10 +221,20 @@
     const o = document.createElement('option'); o.value = y; o.textContent = y === currentYear ? `${y} (this year)` : String(y); sel.appendChild(o);
     if (y === currentYear) fillCard(y, b, svg, meta); else pending.push(() => fillCard(y, b, svg, meta));
   }
-  // past years are planned one at a time in idle moments (each route takes a few hundred ms with ~1,450 stops)
+  // past years are planned one at a time in idle moments, but only once the archive is scrolled near, and
+  // never while the hat-cam plays: each route is one unbroken block of a few hundred ms (~1 s on a slow
+  // machine), and a run of them at load held up the hat-cam's cuts by up to 3 s
   const idle = window.requestIdleCallback || (fn => setTimeout(fn, 60));
-  const drain = () => { const next = pending.shift(); if (!next) return; next(); idle(drain); };
-  idle(drain);
+  let near = false;
+  const drain = () => {
+    if (!pending.length) return;
+    if (view === 'cam' && (mode === 'live' || playing)) { setTimeout(() => idle(drain), 2000); return; }
+    pending.shift()(); idle(drain);
+  };
+  if (window.IntersectionObserver) {
+    const io = new IntersectionObserver(es => { if (!near && es.some(e => e.isIntersecting)) { near = true; io.disconnect(); idle(drain); } }, { rootMargin: '400px' });
+    io.observe(yearsEl);
+  } else idle(drain);
   sel.onchange = e => setYear(+e.target.value);
 
   // Viewer's offset on that year's Christmas Eve (not today's: DST may differ).
@@ -517,6 +527,8 @@
     if (!vids[0]) return null;
     let front = 0, key = '', lastSwitch = 0;   // vids[front] holds the scheduled clip; the other preloads the next one
     const missing = new Set();
+    const cuts = [];                             // last cuts with their reveal lag, for tools/camprobe.mjs
+    $('camwrap').camCuts = cuts;
     const note = txt => { $('cam-note').textContent = txt || ''; $('cam-note').toggleAttribute('hidden', !txt); };
     for (const v of vids) v.addEventListener('error', () => { if (v.dataset.clip) missing.add(v.dataset.clip); if (lastT != null && view === 'cam') render(lastT); });
     const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
@@ -531,11 +543,13 @@
         // clips meet on matching poses, so a shot change is a hard cut; the next clip is normally
         // already loaded in the hidden video, so the cut lands on time
         const back = vids[1 - front], old = vids[front];
+        const cut = { clip: f.clip, at: now, pre: back.dataset.clip === f.clip, rs: back.readyState, off: +f.offset.toFixed(2) };
+        cuts.push(cut); if (cuts.length > 50) cuts.shift();
         load(back, f.clip);
         seek(back, f.offset);
         // (a preloaded clip has already fired loadeddata, so also take the end of the seek)
         let done = false;
-        const reveal = () => { if (done || vids[front] !== back) return; done = true; back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
+        const reveal = () => { if (done || vids[front] !== back) return; done = true; cut.lag = Math.round(performance.now() - cut.at); back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
         front = 1 - front; key = k; lastSwitch = now;
         if (back.readyState >= 2) reveal();
         else for (const ev of ['loadeddata', 'seeked', 'canplay']) back.addEventListener(ev, reveal, { once: true });
@@ -590,7 +604,9 @@
     if (lastTs == null) lastTs = ts;
     const dt = (ts - lastTs) / 1000; lastTs = ts;
     if (mode === 'live') {
-      if (ts - lastLiveRender >= 1000) {
+      // once a second is plenty for the map, but the hat-cam cuts on the real arrival times, so it is
+      // drawn every frame (preview at 1× already is)
+      if (ts - lastLiveRender >= 1000 || view === 'cam') {
         lastLiveRender = ts;
         if (missionYear(new Date()) !== currentYear) { location.reload(); return; } // the sleigh got home: new year, new archive
         render(Date.now());

@@ -65,7 +65,23 @@ const SAMPLE = `(() => {
 let failed = 0;
 for (const at of SITES) {
   logs.length = 0;
+  if (args.profile) { await send('Profiler.enable'); await send('Profiler.setSamplingInterval', { interval: 1000 }); await send('Profiler.start'); }
   await send('Page.navigate', { url: pathToFileURL(file).href + `?t=${at}&view=cam&mode=preview&speed=1&play=1` });
+  if (args.profile) {   // --profile: where the page's main thread goes in its first 10 s (self time by function)
+    await sleep(10000);
+    const { nodes } = (await send('Profiler.stop')).result.profile;
+    const self = new Map();
+    let total = 0;
+    for (const n of nodes) {
+      const ms = (n.hitCount || 0) * 1;   // 1 ms sampling
+      total += ms;
+      const f = n.callFrame, k = `${f.functionName || '(anon)'} ${f.url.split('/').pop()}:${f.lineNumber + 1}`;
+      self.set(k, (self.get(k) || 0) + ms);
+    }
+    console.log(`\nprofile ${at}: ${total} ms sampled`);
+    for (const [k, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${String(ms).padStart(6)} ms  ${k}`);
+    continue;
+  }
   await sleep(2500);
   const rows = [];
   const t0 = Date.now();
@@ -81,9 +97,23 @@ for (const at of SITES) {
   }
   drift.sort((a, b) => a - b);
   const p95 = drift.length ? drift[Math.floor(drift.length * 0.95)] : NaN;
-  const ok = late === 0 && p95 < 0.35 && tagBad === 0 && rows.every(r => r.nOn === 1 && !r.note) && logs.length === 0;
+  // the player's own record of each cut (want → reveal, page clock), so a stalled probe can't fake a lag
+  const pc = (await evaluate(`JSON.stringify(document.getElementById('camwrap').camCuts || [])`)) || '[]';
+  const own = JSON.parse(pc);
+  const first = own[0], later = own.slice(1);
+  const gap = Math.max(...rows.slice(1).map((r, i) => r.ms - rows[i].ms));
+  const stalls = rows.slice(1).map((r, i) => [rows[i].ms, r.ms - rows[i].ms]).filter(([, d]) => d > 400).map(([m, d]) => `${(m / 1000).toFixed(1)}s+${d}`);
+  const why = [];
+  if (later.some(c => c.lag == null || c.lag > 300)) why.push('late cut');
+  if (p95 >= 0.35) why.push('drift');
+  if (tagBad) why.push('privacy tag');
+  if (!rows.every(r => r.nOn === 1)) why.push(`${rows.filter(r => r.nOn !== 1).length} samples with ${[...new Set(rows.map(r => r.nOn))]} videos on`);
+  if (rows.some(r => r.note)) why.push('note: ' + rows.find(r => r.note).note);
+  if (logs.length) why.push('console');
+  const ok = !why.length;
   if (!ok) failed++;
-  console.log(`\n${ok ? 'ok  ' : 'FAIL'} ${at}  ${rows.length} samples · cut lag max ${maxLag} ms (${late} late samples) · drift p95 ${p95.toFixed(3)} s · tag mismatches ${tagBad}`);
+  console.log(`\n${ok ? 'ok  ' : 'FAIL'} ${at}  ${rows.length} samples (max gap ${gap} ms; stalls ${stalls.join(" ") || "none"}) · sampled lag max ${maxLag} ms (${late} late samples) · drift p95 ${p95.toFixed(3)} s · tag mismatches ${tagBad}${why.length ? ' · why: ' + why.join(', ') : ''}`);
+  console.log(`     player cuts: first ${first ? `${first.clip} ${first.lag ?? 'never'} ms (cold load)` : '-'}; later ${later.map(c => `${c.clip.replace(/^[a-z]+_/, '')}${c.pre ? '*' : ''} rs${c.rs} @${c.off}s ${c.lag ?? 'never'}ms`).join(', ') || '-'}  (* = preloaded)`);
   console.log(`     caption: ${rows.at(-1).cap}${rows.at(-1).note ? ' · note: ' + rows.at(-1).note : ''}`);
   console.log(`     start: ${rows[0].clock} ${rows[0].want.split('@')[0]}`);
   for (const c of cuts) console.log(`     cut ${c}`);

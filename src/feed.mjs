@@ -52,7 +52,8 @@ const HC_FIXED = HC_CYCLE.dismount + HC_CYCLE.walk + HC_CYCLE.enter + HC_CYCLE.e
 // (Sydney), the blur follows the lens instead (santa-film clips.threshold_blur): full before the camera
 // is in the doorway, clearing only once it is back out; these are its blur > 0.5 spans from clip.json.
 const HC_PRIVACY = { enter: [3.0, 4.0], exit: [0, 1.0] };
-const HC_PRIVACY_KIT = { sydney: { enter: [2.033, 4.0], exit: [0, 1.2] }, oaxaca: { enter: [2.067, 4.0], exit: [0, 1.067] } };
+const HC_PRIVACY_KIT = { sydney: { enter: [2.033, 4.0], exit: [0, 1.2] }, oaxaca: { enter: [2.067, 4.0], exit: [0, 1.067] },
+  lagos: { enter: [2.067, 4.0], exit: [0, 1.067] } };   // the same stair-head door choreography
 
 export const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney', 'columbus', 'lagos'];
 

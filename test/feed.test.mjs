@@ -95,7 +95,7 @@ test('a delivery runs in order: dismount, walk, enter, inside, exit, back, mount
     if (plan[i].cat !== 'enter') continue;
     let j = i + 1, inside = 0;
     for (; plan[j].cat === 'inside'; j++) inside += plan[j].end - plan[j].start;
-    assert.ok(inside >= FEED.insideMin * 1000, `only ${inside} ms inside at ${plan[i].stop.name}`);
+    assert.ok(inside >= FEED.insideFloor * 1000, `only ${inside} ms inside at ${plan[i].stop.name}`);
     const ring = [plan[i - 2], plan[i - 1], plan[j], plan[j + 1], plan[j + 2]];
     assert.deepEqual(ring.map(s => s.cat), ['dismount', 'walk', 'exit', 'back', 'mount']);
     for (const s of ring) assert.equal(s.house, plan[i].house, 'one house per cycle');
@@ -135,6 +135,8 @@ test('regions → kits: every region has a kit, the hero cities get their own, s
   assert.equal(feedKitFor(stop('Los Angeles')), 'columbus', 'the US outside the snow: the Midwest suburb');
   assert.equal(feedKitFor(stop('Auckland')), 'sydney', "'north-american' scenery, but New Zealand stays with Sydney");
   assert.equal(feedKitFor(stop('Mumbai')), 'oaxaca');
+  assert.deepEqual(['Lagos', 'Nairobi', 'Johannesburg'].map(n => feedKitFor(stop(n))), ['lagos', 'lagos', 'lagos'], 'sub-Saharan Africa');
+  assert.equal(feedKitFor(stop('Khartoum')), 'oaxaca', 'the Sahel keeps the flat-roofed kit');
 });
 
 test('the hero cities are delivered on camera', () => {
@@ -175,4 +177,37 @@ test('feedAt runs forward at 1× inside a shot, and feedNext names the next one'
   const n = feedNext(route, t);
   assert.equal(n.start, a.until);
   assert.equal(feedAt(route, n.start).clip, n.clip);
+});
+
+test('no more than insideMax behind the blur in one house where another roof fits instead', () => {
+  let run = 0, worst = 0;
+  for (const s of wet) {
+    if (s.cat === 'inside') run += s.end - s.start;
+    else { worst = Math.max(worst, run); run = 0; }
+  }
+  // a stop too short for a second house (two cycles + a hop would leave < insideMin each) can run a
+  // little over; the 98 s Sydney stop used to sit inside for 64 s
+  assert.ok(worst <= 40000, `longest blur ${worst / 1000} s`);
+  const syd = stop('Sydney');
+  const inSyd = wet.filter(s => s.stop === syd && s.cat === 'enter').length;
+  assert.ok(inSyd >= 2, `Sydney takes ${inSyd} houses`);
+});
+
+test('open flying: entered on a cut mark, mirrored only between clouds, never in a town', () => {
+  for (const s of wet) {
+    const c = FEED_CLIP[s.clip];
+    if (s.from) {
+      assert.ok(['sea', 'night', 'polar'].includes(s.cat), `${s.clip} enters at ${s.from}`);
+      assert.equal(s.from % FEED.cruiseCut, 0);
+      assert.ok(s.from + (s.end - s.start) / 1000 <= c.dur + 1e-9, `${s.clip} runs past its end`);
+    }
+    if (s.flip) assert.ok(['sea', 'night', 'polar'].includes(s.cat), `${s.clip} mirrored`);
+  }
+  for (let i = 1; i < wet.length; i++) {
+    const a = wet[i - 1], b = wet[i];
+    if (!!a.flip !== !!b.flip) assert.ok(a.cat === 'cloud' || b.cat === 'cloud', `mirror changes at ${new Date(b.start).toISOString()} with no cloud`);
+  }
+  assert.ok(wet.some(s => s.flip) && wet.some(s => s.from), 'both are used');
+  const f = feedAt(route, wet.find(s => s.from).start + 1000, isLand);
+  assert.equal(f.offset, wet.find(s => s.from).from + 1);
 });

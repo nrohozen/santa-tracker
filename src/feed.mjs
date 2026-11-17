@@ -34,6 +34,10 @@ export const FEED = {
   minPiece: 3,        // no shot shorter than this, except where the blur or a cloud hides the cut
   insideMin: 12,      // at least one interior's worth behind the privacy blur
   insideTarget: 30,   // a long stop is split into houses of about this much inside time each
+  insideMax: 20,      // ...and never more than this behind the blur in one house: a long stop takes more roofs
+  insideFloor: 10,    // when a stop is split for that, each house still gets one whole interior (the shortest)
+  overrun: 20,        // ...and the last one may run this far past the real departure (the caption follows the real stop)
+  openChunk: 180,     // a long open leg passes through a cloud about this often; the mirror changes there
   scenicMin: 40,      // a leg at least this long flies high (ocean, dark land, the far north), not over a town
   prefer: 30,         // choosing where to land next, wait up to this long for a bigger city
 };
@@ -50,7 +54,7 @@ const HC_FIXED = HC_CYCLE.dismount + HC_CYCLE.walk + HC_CYCLE.enter + HC_CYCLE.e
 const HC_PRIVACY = { enter: [3.0, 4.0], exit: [0, 1.0] };
 const HC_PRIVACY_KIT = { sydney: { enter: [2.033, 4.0], exit: [0, 1.2] }, oaxaca: { enter: [2.067, 4.0], exit: [0, 1.067] } };
 
-export const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney', 'columbus'];
+export const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney', 'columbus', 'lagos'];
 
 // Regions (scenery.mjs) → hero kits. One table, so a later kit only changes a line here.
 // Snow (climateFor) always takes the Kraków kit: it is the only snowy one.
@@ -62,16 +66,17 @@ export const FEED_KITS = ['krakow', 'tokyo', 'oaxaca', 'sydney', 'columbus'];
 //           of tropical Asia (Bangkok, Hanoi, Manila)
 //   oaxaca  flat azoteas, water tanks, rebar, a stair down to the patio: Latin America, and the flat-roofed,
 //           tank-topped cities of the Middle East, South Asia and the Sahel
+//   lagos   (phase 4d) a Lagos street behind compound walls: sub-Saharan Africa
 //   sydney  hip roofs (terracotta, corrugated metal), verandahs, gum trees: Australia and New Zealand,
-//           the Pacific islands, and Africa's pitched metal roofs
+//           and the Pacific islands
 export const FEED_KIT_OF_REGION = {
   european: 'krakow', nordic: 'krakow', eastern: 'krakow',
   'east-asia': 'tokyo', 'tropical-asia': 'tokyo',
   latin: 'oaxaca', 'middle-east': 'oaxaca', 'south-asia': 'oaxaca', sahel: 'oaxaca',
-  'north-american': 'sydney', island: 'sydney', african: 'sydney',
+  'north-american': 'sydney', island: 'sydney', african: 'lagos',
 };
 export const FEED_KIT_OF_COUNTRY = { USA: 'columbus', Canada: 'columbus' };
-const HERO_STOPS = new Set(['Sydney', 'Tokyo', 'Kraków', 'Oaxaca', 'Columbus']);
+const HERO_STOPS = new Set(['Sydney', 'Tokyo', 'Kraków', 'Oaxaca', 'Columbus', 'Lagos']);
 
 export function feedKitFor(stop) {
   // the US kit wins over scenery's snow flag (which takes in Columbus, New York, Chicago...): only the
@@ -154,16 +159,20 @@ function buildPlan(route, isLand) {
     turn[key] = k + 1;
     return pool[k % n];
   };
-  // lay clips from a pool end to end over `secs`; each may be left early only on its cut marks
-  const fill = (t, secs, key, pool, extra) => {
+  // lay clips from a pool end to end over `secs`; each may be left early only on its cut marks.
+  // phased: enter each clip on one of its cut marks (the seated CRUISE pose holds on every one), so a
+  // long leg doesn't cycle the same 16 s pieces in the same order
+  const fill = (t, secs, key, pool, extra, phased = false) => {
     let rem = Math.round(secs / FEED.beat) * FEED.beat;
     while (rem >= FEED.beat) {
       const c = pick(key, pool);
-      let len = Math.min(c.dur, rem);
-      if (len < c.dur && c.cuts !== 'any') len = Math.floor(len / c.cuts + 1e-9) * c.cuts;
+      const from = phased && typeof c.cuts === 'number' ? c.cuts * (hash32(year, Math.round(t / 1000)) % Math.round(c.dur / c.cuts)) : 0;
+      const avail = c.dur - from;
+      let len = Math.min(avail, rem);
+      if (len < avail && c.cuts !== 'any') len = Math.floor(len / c.cuts + 1e-9) * c.cuts;
       else if (c.cuts === 'any' && rem > c.dur && rem - c.dur < FEED.minPiece) len = rem - FEED.minPiece;   // no sliver after it
       if (len <= 0) len = rem;                    // (never happens: callers keep flying on its 4 s grid)
-      t = push(t, c, len, extra);
+      t = push(t, c, len, from ? { ...extra, from } : extra);
       rem -= len;
     }
     return t;
@@ -197,11 +206,23 @@ function buildPlan(route, isLand) {
     const mid = stateAt(route, (t0 + t1) / 2);
     const dest = to ? feedKitFor(to) : 'polar';
     const runs = [];
-    const add = (w, units) => { if (units > 0) runs.push([w, units * C]); };
+    const add = (w, units, flip = 0) => { if (units > 0) runs.push([w, units * C, flip]); };
     if (secs >= FEED.scenicMin) {
       const open = mid.lat >= 58 ? 'polar' : isLand(mid.lon, mid.lat) ? 'night' : 'sea';
       const cin = world !== open ? 1 : 0, cout = open !== dest ? 1 : 0;
-      add('cloud', cin); add(open, n - cin - cout); add('cloud', cout);
+      add('cloud', cin);
+      // a long leg goes through a cloud about every FEED.openChunk s, and the open-flying footage is
+      // mirrored on every other stretch: the switch happens behind the white of the cloud, so nothing
+      // (the sack, the bank) can be seen to jump. Into and out of the leg it is never mirrored.
+      const chunk = Math.round(FEED.openChunk / C);
+      let body = n - cin - cout, flip = 0;
+      while (body > 0) {
+        const u = body > chunk + 1 ? chunk : body;
+        add(open, u, flip);
+        body -= u;
+        if (body > 1) { add('cloud', 1); body -= 1; flip ^= 1; }
+      }
+      add('cloud', cout);
     } else if (world !== dest) {
       if (FEED_KITS.includes(world) && n >= 3) {   // half over the town he left, half over the one ahead
         const a = Math.floor((n - 1) / 2);
@@ -209,9 +230,10 @@ function buildPlan(route, isLand) {
       } else { add('cloud', 1); add(dest, n - 1); }
     } else add(dest, n);
     let t = t0;
-    for (const [w, s] of runs) {
-      const p = FEED_KITS.includes(w) ? pool(w, 'cruise') : pool('any', w);
-      t = fill(t, s, `cruise:${w}`, p, { stop: to });
+    for (const [w, s, flip] of runs) {
+      const kitTown = FEED_KITS.includes(w);
+      const p = kitTown ? pool(w, 'cruise') : pool('any', w);
+      t = fill(t, s, `cruise:${w}`, p, flip ? { stop: to, flip: true } : { stop: to }, !kitTown && w !== 'cloud');
     }
     world = dest;
     return t;
@@ -245,12 +267,17 @@ function buildPlan(route, isLand) {
     t = push(t, hcClip(kit, `land_${h}`), HC_CYCLE.land, { stop: s, house: h });
     // a long stop takes several houses, roof to roof; a short one still gets one whole cycle
     const R = (Math.max(grid(s.depart), t) - t) / 1000;
-    const n = Math.max(1, Math.floor((R + HC_CYCLE.hop) / (HC_FIXED + HC_CYCLE.hop + FEED.insideTarget)));
+    let n = Math.max(1, Math.floor((R + HC_CYCLE.hop) / (HC_FIXED + HC_CYCLE.hop + FEED.insideTarget)));
+    // more roofs rather than a minute of blur: add houses while one would sit inside past insideMax,
+    // as long as each still gets one whole interior (the shortest is 10 s)
+    const insideEach = k => (R - k * HC_FIXED - (k - 1) * HC_CYCLE.hop) / k;
+    const fits = k => k * HC_FIXED + (k - 1) * HC_CYCLE.hop + k * FEED.insideFloor <= R + FEED.overrun;
+    while (insideEach(n) > FEED.insideMax && fits(n + 1)) n++;
     let left = R - n * HC_FIXED - (n - 1) * HC_CYCLE.hop;
     for (let k = 0; k < n; k++) {
       const share = k === n - 1 ? left : Math.round(left / (n - k) / FEED.beat) * FEED.beat;
       left -= share;
-      t = house(t, kit, h, Math.max(FEED.insideMin, share), s);
+      t = house(t, kit, h, Math.max(n > 1 ? FEED.insideFloor : FEED.insideMin, share), s);
       lastHouse[kit] = h;
       if (k < n - 1) { t = push(t, hcClip(kit, `hop_${h}`), HC_CYCLE.hop, { stop: s, house: h }); h = h % HC_HOUSES + 1; }
     }
@@ -280,7 +307,8 @@ function feedIndex(segs, t) {
   return lo;
 }
 
-// → { clip, offset (s into the clip), still, cat, shot, kit, stop (the stop on screen), house, privacy, until }
+// → { clip, offset (s into the clip), still, cat, shot, kit, stop (the stop on screen), house, privacy, until,
+//     flip (play it mirrored) }. A segment may enter its clip at `from` s (open flying, on a cut mark).
 // Offsets only ever run forward at 1×: nothing loops, nothing is stretched.
 export function feedAt(route, time, isLand) {
   const t = +time;
@@ -289,15 +317,15 @@ export function feedAt(route, time, isLand) {
   if (t >= w.end) return { clip: FEED.landing.clip, offset: FEED.landing.dur - 0.05, loop: false, still: true, cat: 'home', shot: -2, kit: 'pole', privacy: false };
   const segs = feedPlan(route, isLand);
   const k = feedIndex(segs, t), s = segs[k];
-  const offset = Math.max(0, (t - s.start) / 1000);
+  const offset = (s.from || 0) + Math.max(0, (t - s.start) / 1000);
   const pv = FEED_CLIP[s.clip].privacy;
   return { clip: s.clip, offset, loop: false, still: false, cat: s.cat, shot: k, kit: s.kit, stop: s.stop, house: s.house,
-    privacy: !!pv && offset >= pv[0] && offset < pv[1], until: s.end };
+    privacy: !!pv && offset >= pv[0] && offset < pv[1], until: s.end, flip: !!s.flip };
 }
 
 // The shot after the one on screen at `time`, so the player can have it loaded before the cut.
 export function feedNext(route, time, isLand) {
   const segs = feedPlan(route, isLand);
   const k = feedIndex(segs, +time) + 1;
-  return k < segs.length ? { clip: segs[k].clip, start: segs[k].start, shot: k } : null;
+  return k < segs.length ? { clip: segs[k].clip, start: segs[k].start, shot: k, from: segs[k].from || 0, flip: !!segs[k].flip } : null;
 }

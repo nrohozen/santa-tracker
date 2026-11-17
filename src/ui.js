@@ -534,7 +534,7 @@
     const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
     const load = (v, clip) => { if (v.dataset.clip !== clip) { v.dataset.clip = clip; v.src = `feed/${clip}.mp4`; } };
     function sync(f, next, moving) {
-      $('camwrap').dataset.want = `${f.clip}@${f.offset.toFixed(2)}@${f.privacy ? 1 : 0}`;   // for tools/camprobe.mjs
+      $('camwrap').dataset.want = `${f.clip}@${f.offset.toFixed(2)}@${f.privacy ? 1 : 0}@${f.flip ? 1 : 0}`;   // for tools/camprobe.mjs
       if (missing.has(f.clip)) { note('The hat-cam is warming up. Footage coming soon.'); return; }
       const k = `${f.clip}:${f.shot}`;
       const now = performance.now();
@@ -546,6 +546,7 @@
         const cut = { clip: f.clip, at: now, pre: back.dataset.clip === f.clip, rs: back.readyState, off: +f.offset.toFixed(2) };
         cuts.push(cut); if (cuts.length > 50) cuts.shift();
         load(back, f.clip);
+        back.classList.toggle('is-flip', !!f.flip);       // open flying, every other stretch (feed.mjs)
         seek(back, f.offset);
         // (a preloaded clip has already fired loadeddata, so also take the end of the seek)
         let done = false;
@@ -556,7 +557,7 @@
       }
       const v = vids[front], spare = vids[1 - front];
       if (next && realtime && v.classList.contains('is-on') && !spare.classList.contains('is-on') && !missing.has(next.clip) && spare.dataset.clip !== next.clip) {
-        load(spare, next.clip); spare.pause(); seek(spare, 0);
+        load(spare, next.clip); spare.pause(); seek(spare, next.from || 0);   // parked where the cut will enter it
       }
       if (f.still || !moving) { v.pause(); if (Math.abs(v.currentTime - f.offset) > 0.08) seek(v, f.offset); return; }
       if (v.paused) v.play().catch(() => { /* autoplay blocked: the still frame stays */ });

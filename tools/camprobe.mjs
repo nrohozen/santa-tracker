@@ -57,7 +57,7 @@ await send('Page.enable');
 const SAMPLE = `(() => {
   const w = document.getElementById('camwrap'), on = [...document.querySelectorAll('.camvid.is-on')];
   const v = on[0];
-  return { want: w.dataset.want || '', shown: v ? v.dataset.clip : '', ct: v ? v.currentTime : -1, paused: v ? v.paused : true, nOn: on.length,
+  return { want: w.dataset.want || '', flipOn: v ? v.classList.contains('is-flip') : false, shown: v ? v.dataset.clip : '', ct: v ? v.currentTime : -1, paused: v ? v.paused : true, nOn: on.length,
     tag: !document.getElementById('cam-privacy').hasAttribute('hidden'), cap: document.getElementById('cam-caption').textContent,
     clock: document.getElementById('cam-clock').textContent, note: document.getElementById('cam-note').hidden ? '' : document.getElementById('cam-note').textContent };
 })()`;
@@ -87,9 +87,10 @@ for (const at of SITES) {
   const t0 = Date.now();
   while (Date.now() - t0 < SECS * 1000) { rows.push({ ms: Date.now() - t0, ...(await evaluate(SAMPLE)) }); await sleep(100); }
   // a cut is "on time" when the shown clip catches up with the wanted one within 300 ms
-  let lastWant = '', changedAt = 0, late = 0, maxLag = 0, drift = [], tagBad = 0, cuts = [];
+  let lastWant = '', changedAt = 0, late = 0, maxLag = 0, drift = [], tagBad = 0, flipBad = 0, cuts = [];
   for (const r of rows) {
-    const [clip, off, pv] = r.want.split('@');
+    const [clip, off, pv, fl] = r.want.split('@');
+    if (r.shown === clip && r.ms - changedAt > 300 && r.flipOn !== (fl === '1')) flipBad++;
     if (clip !== lastWant) { if (lastWant) cuts.push(`${r.clock.slice(11)} ${clip}`); lastWant = clip; changedAt = r.ms; }
     if (r.shown !== clip) { maxLag = Math.max(maxLag, r.ms - changedAt); if (r.ms - changedAt > 300) late++; }
     else if (r.ms - changedAt > 300) drift.push(Math.abs(r.ct - +off));
@@ -107,6 +108,7 @@ for (const at of SITES) {
   if (later.some(c => c.lag == null || c.lag > 300)) why.push('late cut');
   if (p95 >= 0.35) why.push('drift');
   if (tagBad) why.push('privacy tag');
+  if (flipBad) why.push(`${flipBad} samples mirrored wrong`);
   if (!rows.every(r => r.nOn === 1)) why.push(`${rows.filter(r => r.nOn !== 1).length} samples with ${[...new Set(rows.map(r => r.nOn))]} videos on`);
   if (rows.some(r => r.note)) why.push('note: ' + rows.find(r => r.note).note);
   if (logs.length) why.push('console');

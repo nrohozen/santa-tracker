@@ -54,18 +54,21 @@ const assetsJs = `const ASSETS = {
   reindeer: '${magic(bytes('vendor/models/reindeer.glb'), 'glTF', 'reindeer').toString('base64')}',
 };`;
 
+// The 3D sleigh view is retired (12/2026): its code stays in src/ and vendor/, but only WITH_3D=1 bundles it.
+const with3d = process.env.WITH_3D === '1';
+const off = name => `/* ${name}: not bundled (WITH_3D=1 to include) */`;
 const tokens = {
   '/*__FONTS__*/': fontsCss,
   '/*__STYLE__*/': styleCss,
   '/*__DATA__*/': dataJs,
   '/*__ENGINE__*/': engineJs,
-  '/*__THREE__*/': threeJs,
-  '/*__GLTFLOADER__*/': gltfLoaderJs,
-  '/*__ASSETS__*/': assetsJs,
-  '/*__SCENERY__*/': sceneryJs,
-  '/*__SLEIGH__*/': sleighJs,
+  '/*__THREE__*/': with3d ? threeJs : off('three.js'),
+  '/*__GLTFLOADER__*/': with3d ? gltfLoaderJs : off('GLTFLoader'),
+  '/*__ASSETS__*/': with3d ? assetsJs : off('3D assets'),
+  '/*__SCENERY__*/': with3d ? sceneryJs : off('three-scenery.js'),
+  '/*__SLEIGH__*/': with3d ? sleighJs : off('three-sleigh.js'),
   '/*__AUDIO__*/': audioJs,
-  '/*__VIEW3D__*/': view3dJs,
+  '/*__VIEW3D__*/': with3d ? view3dJs : off('three-view.js'),
   '/*__UI__*/': uiJs,
 };
 let html = read('src/template.html');

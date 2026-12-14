@@ -450,3 +450,4 @@ main > *, .grid2 > *, .tiles > *, .card { min-width: 0; max-width: 100%; }
 
 /* the legend wraps to two rows on phones; give it room instead of clipping the last item */
 @media (max-width: 760px) { .legend { height: auto; min-height: 3.4em; max-height: none; overflow: visible; } }
+.speed-note { font-size: .85em; margin-left: .5em; align-self: center; }

@@ -246,6 +246,8 @@
   let simT = route.launch;
   let playing = false;
   let speed = 600; // simulated seconds per real second
+  let camSavedSpeed = null;   // the rehearsal speed to restore when leaving the hat-cam (it plays at 1x)
+  const setSpeed = v => { speed = v; const sel = $('speed'); if ([...sel.options].some(o => +o.value === v)) sel.value = String(v); };
   let lastTs = null, lastLiveRender = 0, lastLogKey = '';
   let view = 'map', lastT = null;
 
@@ -526,7 +528,7 @@
     const vids = [$('cam-a'), $('cam-b')];
     if (!vids[0]) return null;
     const FEED_BASE = window.SANTA_FEED_BASE || 'feed/';   // build.mjs sets it from FEED_BASE (clips on another host)
-    let front = 0, key = '', lastSwitch = 0;   // vids[front] holds the scheduled clip; the other preloads the next one
+    let front = 0, key = '', lastSwitch = 0, heldPrivacy = false;   // heldPrivacy: the tag for the shot on screen while a fast rehearsal holds it   // vids[front] holds the scheduled clip; the other preloads the next one
     const missing = new Set();
     const cuts = [];                             // last cuts with their reveal lag, for tools/camprobe.mjs
     $('camwrap').camCuts = cuts;
@@ -552,10 +554,12 @@
         // (a preloaded clip has already fired loadeddata, so also take the end of the seek)
         let done = false;
         const reveal = () => { if (done || vids[front] !== back) return; done = true; cut.lag = Math.round(performance.now() - cut.at); back.classList.add('is-on'); old.classList.remove('is-on'); old.pause(); };
-        front = 1 - front; key = k; lastSwitch = now;
+        front = 1 - front; key = k; lastSwitch = now; heldPrivacy = !!f.privacy;
         if (back.readyState >= 2) reveal();
         else for (const ev of ['loadeddata', 'seeked', 'canplay']) back.addEventListener(ev, reveal, { once: true });
       }
+      // the PRIVACY tag belongs to the shot on screen: at 1x that is the plan's shot; a fast rehearsal holds a shot ~3 s while the plan runs on
+      $('cam-privacy').toggleAttribute('hidden', !(realtime || !moving ? f.privacy : heldPrivacy));
       const v = vids[front], spare = vids[1 - front];
       if (next && realtime && v.classList.contains('is-on') && !spare.classList.contains('is-on') && !missing.has(next.clip) && spare.dataset.clip !== next.clip) {
         load(spare, next.clip); spare.pause(); seek(spare, next.from || 0);   // parked where the cut will enter it
@@ -574,7 +578,6 @@
     $('cam-rec').textContent = live ? '● LIVE' : year < currentYear ? '● ARCHIVE' : '● REHEARSAL';
     $('cam-rec').classList.toggle('is-off', f.still);
     $('cam-clock').textContent = new Date(t).toISOString().slice(0, 19) + 'Z';   // body-cam style: ISO, UTC
-    $('cam-privacy').toggleAttribute('hidden', !f.privacy);
     // the caption follows the tracker's real stop: on a busy stretch the footage may still be finishing
     // a delivery a few stops back (playback is 1×, always)
     let cap;
@@ -594,9 +597,12 @@
     view = v;
     $('map').toggleAttribute('hidden', v !== 'map'); $('povwrap').toggleAttribute('hidden', v !== 'pov'); // SVG elements have no .hidden property
     $('camwrap').toggleAttribute('hidden', v !== 'cam');
-    for (const id of ['map', 'pov', 'cam']) { $(`view-${id}`).classList.toggle('is-on', v === id); $(`view-${id}`).setAttribute('aria-pressed', String(v === id)); }
+    for (const id of ['map', 'cam']) { $(`view-${id}`).classList.toggle('is-on', v === id); $(`view-${id}`).setAttribute('aria-pressed', String(v === id)); }
     try { localStorage.setItem('santa_view', v); } catch { /* private window etc. */ }
     if (GL) { if (v === 'pov') GL.start(); else GL.stop(); }
+    // the hat-cam is real-time footage: faster clocks can only show it as a jumble of held shots, so it runs at 1x
+    if (v === 'cam' && speed !== 1) { camSavedSpeed = speed; setSpeed(1); $('speed-note').toggleAttribute('hidden', false); }
+    else if (v !== 'cam' && camSavedSpeed != null) { setSpeed(camSavedSpeed); camSavedSpeed = null; $('speed-note').toggleAttribute('hidden', true); }
     if (Cam && v !== 'cam') Cam.stop();
     if (lastT != null) render(lastT);
   }
@@ -629,7 +635,7 @@
     const paint = () => { const on = isFs(); btn.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; btn.setAttribute('aria-pressed', String(on)); };
     btn.onclick = () => {
       if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
-      if (view === 'map') setView('pov');
+      if (view === 'map') setView('cam');
       const wrap = view === 'cam' ? $('camwrap') : $('povwrap');
       const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen; if (req) req.call(wrap);
     };
@@ -644,13 +650,12 @@
     paint();
   })();
   $('view-map').onclick = () => setView('map');
-  $('view-pov').onclick = () => setView('pov');
   $('view-cam').onclick = () => setView('cam');
   $('mode-live').onclick = () => setMode('live');
   $('mode-preview').onclick = () => setMode('preview');
   $('hint-preview').onclick = () => setMode('preview');
   $('play').onclick = () => setPlaying(!playing);
-  $('speed').onchange = e => { speed = +e.target.value; };
+  $('speed').onchange = e => { speed = +e.target.value; camSavedSpeed = null; $('speed-note').toggleAttribute('hidden', true); };   // a speed picked by hand stays
   $('jump-now').onclick = () => { setPlaying(false); simT = nowOnChristmasEve(); render(simT); syncUrl(); };
   $('jump-me').onclick = () => { setPlaying(false); simT = clamp(arrivalForOffset(route, viewerOffset()).arrive - 2 * MIN); render(simT); syncUrl(); };
   $('jump-start').onclick = () => { setPlaying(false); simT = route.launch; render(simT); syncUrl(); };
@@ -691,15 +696,14 @@
   const yParam = params.get('y') ? parseInt(params.get('y'), 10) : NaN;
   let savedView = null; try { savedView = localStorage.getItem('santa_view'); } catch { /* ignore */ }
   const wantView = params.get('view') || savedView;
-  if (wantView === 'cam') setView('cam');
-  if (wantView === 'pov') { view = 'pov'; $('map').toggleAttribute('hidden', true); $('povwrap').toggleAttribute('hidden', false); $('view-map').classList.remove('is-on'); $('view-pov').classList.add('is-on'); $('view-pov').setAttribute('aria-pressed', 'true'); $('view-map').setAttribute('aria-pressed', 'false'); }
+  if (wantView === 'cam' || wantView === 'pov') setView('cam');   // the 3D sleigh view is retired (12/2026): old links and saved choices land on the hat-cam
   if (!Number.isNaN(tParam)) { applyYear(new Date(tParam).getUTCFullYear()); setMode('preview', tParam); }
   else if (!Number.isNaN(yParam) && yParam !== currentYear) { setYear(yParam); }
   else { applyYear(currentYear); setMode(params.get('mode') === 'preview' ? 'preview' : 'live'); }
   if (GL && view === 'pov') GL.start();
   // ?speed=1&play=1: a link that starts the rehearsal playing (e.g. the hat-cam in real time)
   const pSpeed = +params.get('speed');
-  if (pSpeed > 0) { speed = pSpeed; const sel = $('speed'); if ([...sel.options].some(o => +o.value === pSpeed)) sel.value = String(pSpeed); }
+  if (pSpeed > 0) { setSpeed(pSpeed); camSavedSpeed = null; $('speed-note').toggleAttribute('hidden', true); }
   if (params.get('play') === '1' && mode === 'preview') setPlaying(true);
   requestAnimationFrame(frame);
 })();

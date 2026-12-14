@@ -525,6 +525,7 @@
   const Cam = (() => {
     const vids = [$('cam-a'), $('cam-b')];
     if (!vids[0]) return null;
+    const FEED_BASE = window.SANTA_FEED_BASE || 'feed/';   // build.mjs sets it from FEED_BASE (clips on another host)
     let front = 0, key = '', lastSwitch = 0;   // vids[front] holds the scheduled clip; the other preloads the next one
     const missing = new Set();
     const cuts = [];                             // last cuts with their reveal lag, for tools/camprobe.mjs
@@ -532,7 +533,7 @@
     const note = txt => { $('cam-note').textContent = txt || ''; $('cam-note').toggleAttribute('hidden', !txt); };
     for (const v of vids) v.addEventListener('error', () => { if (v.dataset.clip) missing.add(v.dataset.clip); if (lastT != null && view === 'cam') render(lastT); });
     const seek = (v, sec) => { const go = () => { try { v.currentTime = Math.max(0, Math.min(sec, (v.duration || 1e9) - 0.05)); } catch { /* not seekable yet */ } }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); };
-    const load = (v, clip) => { if (v.dataset.clip !== clip) { v.dataset.clip = clip; v.src = `feed/${clip}.mp4`; } };
+    const load = (v, clip) => { if (v.dataset.clip !== clip) { v.dataset.clip = clip; v.src = `${FEED_BASE}${clip}.mp4`; } };
     function sync(f, next, moving) {
       $('camwrap').dataset.want = `${f.clip}@${f.offset.toFixed(2)}@${f.privacy ? 1 : 0}@${f.flip ? 1 : 0}`;   // for tools/camprobe.mjs
       if (missing.has(f.clip)) { note('The hat-cam is warming up. Footage coming soon.'); return; }

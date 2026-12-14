@@ -23,7 +23,10 @@ const stripEsm = src => src
 let engineJs = stripEsm(read('src/stops.mjs')) + '\n' + stripEsm(read('src/engine.mjs'));
 if (has('src/scenery.mjs')) engineJs += '\n' + stripEsm(read('src/scenery.mjs'));
 if (has('src/feed.mjs')) engineJs += '\n' + stripEsm(read('src/feed.mjs'));
-const uiJs = read('src/ui.js');
+// FEED_BASE=https://host/ node build.mjs → the hat-cam loads its clips from there (default: feed/ beside the page)
+const feedBase = process.env.FEED_BASE || '';
+if (feedBase && !/^https:\/\/[^\s'"`]+\/$/.test(feedBase)) throw new Error('FEED_BASE must be an https URL ending in /');
+const uiJs = (feedBase ? `window.SANTA_FEED_BASE=${JSON.stringify(feedBase)};\n` : '') + read('src/ui.js');
 const view3dJs = read('src/three-view.js');
 const sceneryJs = has('src/three-scenery.js') ? read('src/three-scenery.js') : '/* three-scenery.js pending */';
 const sleighJs = has('src/three-sleigh.js') ? read('src/three-sleigh.js') : '/* three-sleigh.js pending */';

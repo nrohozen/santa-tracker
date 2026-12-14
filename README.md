@@ -4,14 +4,12 @@
 
 A single-file Santa tracker framed as the North Pole's internal ops console,
 mirrored to the web: where the sleigh is right now, the dress rehearsal for
-Christmas Eve, a first-person 3D view from the sleigh, and ten years of past
-runs. Live at **https://roho.foo/santa/**.
+Christmas Eve, a hat-cam that follows Santa all night in real time, and ten
+years of past runs. Live at **https://roho.foo/santa/**.
 
 ![Dress rehearsal, 01:10 UTC on Dec 25: Mission control with every delivered city lit, the sleigh over the Atlantic, the elf on duty and the dispatch log](docs/preview.png)
 
-![From the sleigh, in 3D: over the rooftops of Tokyo, the lit skyline ahead, Sapporo labelled on the horizon](docs/santas-view.png)
-
-![Parked at the Workshop: the candy-striped pole, the gingerbread hall, gumdrops and candy canes under the stars](docs/workshop-3d.png)
+![The hat-cam: landing over Kraków, climbing out of Tokyo, a Sydney porch, a Lagos roof terrace, the chimney of a Columbus Colonial, and the privacy blur inside a home](docs/hatcam.jpg)
 
 ![Pre-flight: the Workshop board with wrapping progress and the pre-flight checklist](docs/workshop.png)
 
@@ -35,25 +33,21 @@ runs. Live at **https://roho.foo/santa/**.
   deep-linked with `?t=2026-12-24T18:00Z`.
 - **Two views.** *Mission control* is the whole world on an equirectangular
   map: a short fading tail behind the sleigh and every delivered city lit
-  green, so the picture fills up as the night goes on. *From the sleigh* is
-  Santa's own eyes, fixed to the seat (no camera controls): a WebGL globe
-  (Three.js, vendored into the single file) seen from 95 m up over each city.
-  You see your own mittens on the reins, nine rigged reindeer (Quaternius,
-  CC0) galloping ahead with leather harness, bells and breath, Rudolph's nose
-  lighting the team, a sparkle trail off the runners, and a brass dash console
-  carrying every bit of navigation data (next stop, ETA, heading, speed,
-  altitude, coordinates, the landmark ahead). Nothing is overlaid on the view.
-  The night side comes from the real sun direction in the fragment shader,
-  there is an atmosphere rim, a starfield, the sun where it actually is,
-  falling snow where it snows, fog that thickens over towns, a warm city glow
-  on the horizon, and the aurora over cities north of about 60°. Between
-  cities the sleigh cruises high; approaching a city it flies in at altitude,
-  then dives to rooftop height over that city's own ground, and climbs out
-  again on departure. A full-screen button and optional procedural sleigh
-  bells (wind, jingles in gallop rhythm, a chime at each stop; off by default)
-  live above the view. When WebGL is unavailable the same view falls back to an
-  SVG perspective renderer. The choice sticks (`localStorage`) and `?view=pov`
-  deep-links it.
+  green, so the picture fills up as the night goes on. The *Hat-cam* is
+  footage from an action camera on Santa's hat, in real time, all night:
+  open sky and cloud between stops, then the landing, the roof, the walk to
+  the door or chimney at each city, and a body-cam privacy blur once he is
+  inside someone's home. The footage is a library of rendered clips (Blender,
+  six regional kits: Kraków, Tokyo, Oaxaca, Sydney, Lagos and a Columbus
+  suburb, plus open sky and the North Pole) that start and end on matching
+  poses; `src/feed.mjs` strings them together from the flight plan, so Santa
+  lands on each city's real arrival time and leaves on its departure. The
+  page preloads the next clip so cuts land on time, always plays at 1×, and
+  drops the dress rehearsal to real time while the hat-cam is open. A
+  full-screen button and optional procedural sleigh bells (off by default)
+  live above the view. The choice sticks (`localStorage`); `?view=cam`
+  deep-links it. (An earlier 3D view from the sleigh seat, `src/three-*.js`,
+  is retired; `WITH_3D=1 node build.mjs` still bundles it.)
 - **Efficient routes.** Santa is all about efficiency. Inside each time zone
   the order is a travelling-salesman plan: nearest-neighbour tours from the
   cities closest to where the sleigh is coming from, polished with 2-opt
@@ -92,9 +86,9 @@ runs. Live at **https://roho.foo/santa/**.
   peppermint progress bars, a gingerbread Workshop board with icing and
   gumdrop checklist bullets, and gentle snowfall (an off switch lives in the
   footer, and it stays off; it also respects reduced-motion).
-- **Self-contained and private.** One HTML file (about 790 KB, of which
-  Three.js is 620 KB), no external requests after load, no analytics, no
-  geolocation.
+- **Self-contained and private.** One HTML file (about 450 KB). The only
+  requests after load are the hat-cam clips, fetched from a separate host
+  while that view is open. No analytics, no geolocation.
 
 ## How the route works
 
@@ -139,25 +133,30 @@ clock. The year rolls over to the next Christmas once the sleigh is home.
 src/stops.mjs     1,452 cities (197 countries): 252 curated + a generated block from Natural Earth; SKIPPED list
 tools/prepare-stops.mjs  regenerates that block (node tools/prepare-stops.mjs --min-pop=300000)
 src/engine.mjs    pure engine: route per year (seeded order + TZ history), position at time t, sun/terminator, telemetry, log, TopoJSON decoder
-src/ui.js         DOM + SVG rendering, modes, year select + archive grid, scrubber, keyboard, ?t= / ?y= / ?view= deep links
-src/three-view.js the 3D sleigh view (Three.js): globe shader, lights, route, chase camera, drag/zoom
+src/ui.js         DOM + SVG rendering, modes, year select + archive grid, scrubber, keyboard, hat-cam player, ?t= / ?y= / ?view= deep links
+src/feed.mjs      the hat-cam sequencer: which clip, and where in it, at any instant of the night
+src/three-*.js    the retired 3D sleigh view (bundled only with WITH_3D=1)
+tools/camprobe.mjs  plays the hat-cam in real time in headless Edge and checks clip, offset, cut timing and the privacy tag
 vendor/           three.min.js r152 + three-gltfloader.js (MIT), textures/ (NASA Earth day, night lights, specular),
                   models/reindeer.glb (Quaternius, CC0, clips reduced), fonts/ (Mountains of Christmas, Patrick Hand), LICENSES.md
 tools/prepare-assets.mjs  dev-only: downloads and prepares everything in vendor/ (`npm run assets`); not shipped
 src/style.css     dark "ops dashboard" theme, phone-friendly
 src/template.html page skeleton with /*__TOKENS__*/
 data/land-110m.json  Natural Earth land, 110 m, from world-atlas@2 (public domain)
-build.mjs         inlines everything (code, map data, fonts, textures, the reindeer) into one dist/index.html (~3 MB)
-test/             node:test suite for the engine
+build.mjs         inlines code, map data and fonts into one dist/index.html (~450 KB); FEED_BASE=https://host/ points the hat-cam at its clips
+test/             node:test suite for the engine, scenery and hat-cam sequencer
 ```
 
 ```
-npm test              # 34 tests (engine + scenery)
-node build.mjs        # writes dist/index.html
+npm test              # 59 tests (engine, scenery, hat-cam sequencer)
+FEED_BASE=https://santacam.roho.foo/ node build.mjs   # writes dist/index.html
+node tools/camprobe.mjs   # real-time hat-cam check (needs Edge)
 ```
 
 Deploy = copy `dist/index.html` to `santa/index.html` in the roho.foo site
-repo (GitHub Pages serves it as a static file).
+repo (GitHub Pages serves it as a static file). The hat-cam clips (318 MP4s,
+1.3 GB) are too big for Pages and live on a separate static host; they are
+rendered in a separate Blender project and are not in this repo.
 
 ## Origin
 
@@ -173,13 +172,14 @@ Not affiliated with NORAD, Google, or the North Pole.
 
 ## License
 
-MIT for the code. Bundled third-party assets (full table in `vendor/LICENSES.md`):
+MIT for the code. Third-party assets (full table in `vendor/LICENSES.md`):
 
-- [Three.js](https://threejs.org) r152 and its GLTFLoader, MIT.
-- Earth textures from the three.js examples; imagery by NASA Visible Earth
-  (Blue Marble, Black Marble), public domain.
-- Reindeer model "Reindeer" by [Quaternius](https://poly.pizza/m/tQdzbZ1Cmw), CC0 1.0
-  (animations reduced to Gallop, Idle, Idle_Headlow).
+- Reindeer model "Reindeer" by [Quaternius](https://poly.pizza/m/tQdzbZ1Cmw), CC0 1.0,
+  in the hat-cam footage (and the retired 3D view).
+- Hat-cam materials from [Poly Haven](https://polyhaven.com) textures, CC0.
+- Retired 3D view only (not bundled by default): [Three.js](https://threejs.org)
+  r152 and its GLTFLoader, MIT; Earth textures from the three.js examples,
+  imagery by NASA Visible Earth (Blue Marble, Black Marble), public domain.
 - Fonts: Mountains of Christmas by Tart Workshop (Apache License 2.0) and
   Patrick Hand by Patrick Wagesreiter (SIL OFL 1.1), Latin subsets inlined.
 - Map data: Natural Earth (public domain) via
